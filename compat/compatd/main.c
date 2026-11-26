@@ -1096,13 +1096,13 @@ int main(int argc, char **argv)
 			free(copy);
 		} else {
 			fprintf(stderr,
-				"usage: %s --module PATH --script NAME "
+				"usage: %s --module PATH [--script NAME] "
 				"[--vendor DIR] [--args \"ARG ...\"]\n", argv[0]);
 			return 2;
 		}
 	}
-	if (module_path == NULL || script == NULL) {
-		fprintf(stderr, "compatd: --module and --script are required\n");
+	if (module_path == NULL) {
+		fprintf(stderr, "compatd: --module is required\n");
 		return 2;
 	}
 	{
@@ -1149,7 +1149,13 @@ int main(int argc, char **argv)
 		log_msg("toplevel: wlr-foreign-toplevel bridge active");
 	}
 
-	spawn_module(script, script, module_args, nmodule_args, 0, NULL);
+	if (script != NULL) {
+		spawn_module(script, script, module_args, nmodule_args, 0,
+			NULL);
+	} else {
+		log_msg("standby mode (no initial script); waiting for "
+			"Module/LaunchScript");
+	}
 
 	while (running) {
 		struct pollfd fds[MAX_MODULES + 2];
@@ -1246,7 +1252,7 @@ int main(int argc, char **argv)
 		}
 		run_timers();
 		reap_children();
-		if (nmodules == 0) {
+		if (nmodules == 0 && script != NULL) {
 			log_msg("no modules left, exiting");
 			break;
 		}

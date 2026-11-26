@@ -836,3 +836,18 @@ labwc 源码并做 Phase 0 复测，**根因已定位：旧 `rc.xml.in` 把 `<de
   Read（`p5.read=done`）、Style、$[desk.n]/$[page.*]（0/0x0）、Restart
   （39 colorsets）全部命中；配置期 PipeRead 日志在启动时出现。
   `make test-compat` 扩至 **31 项全绿**。
+- ✅ **P5-2（2026-11-26）**：**nscde-wayland 会话集成**。**(1) compatd
+  常驻模式**：`--script` 变为可选，无初始脚本时打印 `standby mode` 且
+  `nmodules == 0` 不再退出，等待 Module/LaunchScript（`--module` 仍必需）。
+  **(2) autostart** 新增：`compatd --vendor <DATADIR>/vendor --module
+  <BINDIR>/fvwmscript-wl`、`nscde-paneld --frontpanel ... --sni`、以及
+  条件启动的 `nscde-wallpaper --dir <config>/wallpapers`。
+  **(3) 根 Makefile install**：依赖 `compat`，安装 compatd/fvwmscript-wl/
+  nscde-paneld/nscde-wallpaper 四个二进制与完整 `vendor/nscde` 树
+  （`<DATADIR>/vendor/nscde`），uninstall 同步清理。**(4) nscde-verify**
+  增加四个二进制、FrontPanel/Subpanels actions、FVWM 配置与 39 脚本目录
+  检查。验收 `compat/test/p5-2-session.sh`：常驻 compatd 存活且无
+  `no modules left`；autostart 三处启动命令齐全且无模板残留；
+  `make install DESTDIR=stage` 后二进制与 vendor 树存在；stage 上运行
+  nscde-verify 关键项全部 OK（可选依赖缺失导致 rc=1，符合预期）。
+  `make test-compat` 扩至 **32 项全绿**。

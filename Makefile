@@ -22,6 +22,13 @@ SED_SUBST = sed \
 BIN_PLAIN = nscde-app-menu nscde-exit nscde-colorpicker
 BIN_TEMPLATE = nscde-wayland nscde-verify
 
+# Compatibility layer binaries (built by `make compat`).
+COMPAT_BINARIES = \
+	compat/build/compatd/compatd \
+	compat/build/libfvwmscript/fvwmscript-wl \
+	compat/build/panel/nscde-paneld \
+	compat/build/tools/nscde-wallpaper
+
 .PHONY: all build install uninstall clean compat test-compat
 
 all: build
@@ -43,9 +50,13 @@ build:
 	cp wayland/theme/NsCDE/openbox-3/themerc.in build/theme/themerc
 	$(SED_SUBST) wayland/xdg/wayland-sessions/nscde-wayland.desktop.in > build/session/nscde-wayland.desktop
 
-install: build
+install: build compat
 	install -d $(DESTDIR)$(BINDIR)
 	install -m 755 build/bin/* $(DESTDIR)$(BINDIR)/
+	@for b in $(COMPAT_BINARIES); do \
+		[ -x "$$b" ] || { echo "missing $$b; run make compat"; exit 1; }; \
+		install -m 755 "$$b" $(DESTDIR)$(BINDIR)/; \
+	done
 	install -d $(DESTDIR)$(DATADIR)/labwc
 	install -m 644 build/labwc/rc.xml build/labwc/menu.xml \
 		build/labwc/environment $(DESTDIR)$(DATADIR)/labwc/
@@ -61,6 +72,8 @@ install: build
 	cp -a vendor/nscde/data/defaults $(DESTDIR)$(DATADIR)/
 	cp -a vendor/nscde/data/icons $(DESTDIR)$(DATADIR)/icons-src
 	cp -a vendor/nscde/data/backdrops $(DESTDIR)$(DATADIR)/backdrops-src
+	install -d $(DESTDIR)$(DATADIR)/vendor
+	cp -a vendor/nscde $(DESTDIR)$(DATADIR)/vendor/
 	@echo "Installed to $(DESTDIR)$(PREFIX)"
 
 uninstall:
@@ -69,6 +82,10 @@ uninstall:
 	rm -f $(DESTDIR)$(BINDIR)/nscde-exit
 	rm -f $(DESTDIR)$(BINDIR)/nscde-colorpicker
 	rm -f $(DESTDIR)$(BINDIR)/nscde-verify
+	rm -f $(DESTDIR)$(BINDIR)/compatd
+	rm -f $(DESTDIR)$(BINDIR)/fvwmscript-wl
+	rm -f $(DESTDIR)$(BINDIR)/nscde-paneld
+	rm -f $(DESTDIR)$(BINDIR)/nscde-wallpaper
 	rm -rf $(DESTDIR)$(DATADIR)
 	rm -f $(DESTDIR)$(THEMEDIR)/openbox-3/themerc
 	rmdir $(DESTDIR)$(THEMEDIR)/openbox-3 2>/dev/null || true
@@ -115,3 +132,4 @@ test-compat: compat
 	compat/test/p4-4-sni.sh
 	compat/test/p4-5-wallpaper.sh
 	compat/test/p5-1-commands.sh
+	compat/test/p5-2-session.sh

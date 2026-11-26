@@ -5,9 +5,8 @@
 # Licence: GPLv3
 #
 
-# NsCDE Wayland autostart (labwc). Wallpaper and notification daemon.
-# The FrontPanel / FvwmScript compatibility layer (fvwm-compatd) is not
-# part of this tree yet; see README.md for the roadmap.
+# NsCDE Wayland autostart (labwc). Compatibility layer, wallpaper,
+# notification daemon and idle handling.
 
 # Backdrop: the CDE Desk1-Ankh pattern used by the X11 session (tiled),
 # regenerated from the user's backer if needed. Falls back to the themed
@@ -32,8 +31,23 @@ else
    swaybg -c "$BACKDROP_COLOR" &
 fi
 
-# Front panel: the FvwmScript compatibility layer (fvwm-compatd) will
-# host the FrontPanel; until it lands there is no panel.
+# FvwmScript compatibility layer (Phase 5): compatd runs as a service
+# surface (no initial script, waiting for Module/LaunchScript), the
+# FrontPanel host embeds applets in-process and the per-desk wallpaper
+# client replaces swaybg when wallpapers/deskN.png exist.
+if [ -x "@BINDIR@/compatd" ] && [ -x "@BINDIR@/fvwmscript-wl" ]; then
+   "@BINDIR@/compatd" --vendor "@DATADIR@/vendor" \
+      --module "@BINDIR@/fvwmscript-wl" &
+fi
+if [ -x "@BINDIR@/nscde-paneld" ] && [ -d "@DATADIR@/vendor/nscde/data" ]; then
+   "@BINDIR@/nscde-paneld" --vendor "@DATADIR@/vendor" \
+      --frontpanel "@DATADIR@/vendor/nscde/data/defaults/FrontPanel.actions" \
+      --sni &
+fi
+WALLPAPER_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/nscde-wayland/wallpapers"
+if [ -x "@BINDIR@/nscde-wallpaper" ] && [ -d "$WALLPAPER_DIR" ]; then
+   "@BINDIR@/nscde-wallpaper" --dir "$WALLPAPER_DIR" &
+fi
 
 # Idle handling: lock the screen after 5 minutes, lock before sleep.
 if command -v swayidle >/dev/null 2>&1; then

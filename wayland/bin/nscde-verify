@@ -37,6 +37,10 @@ check_file "$NSCDE_BINDIR/nscde-wayland"  "session launcher"
 check_file "$NSCDE_BINDIR/nscde-app-menu" "applications pipemenu"
 check_file "$NSCDE_BINDIR/nscde-exit"     "exit dialog"
 check_file "$NSCDE_BINDIR/nscde-colorpicker" "colorpicker"
+check_file "$NSCDE_BINDIR/compatd"         "compat service daemon"
+check_file "$NSCDE_BINDIR/fvwmscript-wl"   "FvwmScript module frontend"
+check_file "$NSCDE_BINDIR/nscde-paneld"    "FrontPanel host"
+check_file "$NSCDE_BINDIR/nscde-wallpaper" "per-desk wallpaper"
 echo ""
 
 echo "Configuration:"
@@ -50,7 +54,15 @@ check_file "/usr/share/wayland-sessions/nscde-wayland.desktop" "display-manager 
 echo ""
 
 echo "Panel:"
-check_dir  "$WAYLAND_DATADIR/icons"                  "panel icons (future compatd)"
+check_dir  "$WAYLAND_DATADIR/icons"                  "panel icons"
+check_file "$WAYLAND_DATADIR/vendor/nscde/data/defaults/FrontPanel.actions" \
+	"FrontPanel.actions"
+check_file "$WAYLAND_DATADIR/vendor/nscde/data/defaults/Subpanels.actions" \
+	"Subpanels.actions"
+check_file "$WAYLAND_DATADIR/vendor/nscde/data/fvwm/Main.fvwmconf" \
+	"FVWM configuration"
+check_dir  "$WAYLAND_DATADIR/vendor/nscde/lib/scripts" \
+	"FvwmScript scripts (39)"
 echo ""
 
 echo "Dependencies:"

@@ -71,8 +71,8 @@
 ```sh
 make                                      # 模板替换 → build/
 make compat                               # 兼容层：meson + ninja
-make test-compat                          # 全量验收（31 项，headless labwc）
-make install DESTDIR=/tmp/nscde-stage     # 分阶段安装
+make test-compat                          # 全量验收（32 项，headless labwc）
+make install DESTDIR=/tmp/nscde-stage     # 分阶段安装（含 compat 二进制 + vendor/nscde）
 ```
 
 兼容层聚焦检查：
@@ -99,6 +99,9 @@ build/install/uninstall 三个目标。
   新功能用 C（wayland-client/cairo），勿再引入 PyGTK。
 - 用户 labwc 配置在 `${XDG_CONFIG_HOME:-~/.config}/nscde-wayland/labwc`，
   存在可读 `rc.xml` 时整目录优先于系统配置。
+- 会话集成：autostart 启动常驻 compatd（无初始脚本）、nscde-paneld
+  （FrontPanel + SNI）与条件启动的 nscde-wallpaper；`make install`
+  安装四个 compat 二进制与 `<DATADIR>/vendor/nscde` 全量数据。
 
 ## labwc/Wayland 关键事实（改兼容层前必读）
 
