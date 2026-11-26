@@ -121,6 +121,10 @@ build/install/uninstall 三个目标。
   真实 ExecDialog 的差距定位（ED-1..ED-10：CheckBox/Value 属性/Add
   等算术函数/单行 If/`$[...]` 展开/ChangeMinValue/GetTitle locale 语义/
   Key 多 token/用户函数降级）与 P1-15..P1-18 实现清单、ExecDialog 验收标准。
+- **`docs/phase2-parser-plan.md`：Phase 2 第一步产出**——script.y/scanner.l
+  构建接入方案：头文件/Feature 宏裁剪、10 个外部符号清单、stub config.h、
+  预生成解析器优先 + 可选 bison/flex 重生成、执行引擎 Bloc 迁移三步法；
+  含 /tmp 原型实测结果（ActionForm 解析通过）。
 - 根 `README.md` 与根 `Makefile`：当前仓库事实。
 - `wayland/README.md`：旧 Python 方案验收清单，仅历史参考。
 - `docs/wayland-port-plan.md`：已不存在（用户在会话中删除）；其 R6-R8

@@ -1,0 +1,193 @@
+# Phase 2 第一步：script.y / scanner.l 构建接入方案
+
+- **日期**：2026-11-26
+- **状态**：评估完成（含可编译原型验证）
+- **目标**：把 fvwm3 `modules/FvwmScript/script.y` / `scanner.l` 的解析器
+  正式接入 `compat/`，替换 fvwmScript-Wayland 现有手写子集解析器
+- **前置**：Phase 0/1 完成（`make test-compat` 十四项全绿，commit c271c54）
+
+---
+
+## 1. 结论摘要
+
+**可行，且成本低于预期**：解析器对 fvwm/X11 的**运行期**依赖只有
+**10 个外部符号**；用「上游全头文件 + stub config.h + 小 shim」即可在
+无 FVWM 进程、无 X 服务器的环境下编译并解析真实 NsCDE 脚本。已在
+`/tmp` 原型验证：ActionForm 解析结果 `title=Question size=400x134
+objects=6`。
+
+**推荐方案**：vendor 解析器源码与所需头文件 → meson 直接编译**上游预生成**
+的 `script.c`/`scanner.c`（保留 bison/flex 重新生成的可选项）→ compat
+提供 `config.h` 与 9 个符号的 shim 库 → 分阶段把执行引擎从「行数组」
+迁移到 fvwm3 的 `Bloc/Instr` 表。
+
+---
+
+## 2. 源码与生成物规模
+
+| 文件 | 行数 | 角色 |
+|---|---|---|
+| `script.y` | 864 | bison 语法源（含 `Init*`/`AddCom` 等构建函数） |
+| `scanner.l` | 187 | flex 词法源 |
+| `script.c` | 3,421 | 上游预生成（bison 2.3）；**建议直接编译** |
+| `script.h` | 272 | 预生成 token/接口头 |
+| `scanner.c` | 2,930 | 上游预生成（flex） |
+| `libyywrap.c` | 6 | `yywrap` 桩 |
+
+`script.y` 自身定义了解析期构建逻辑（`InitVarGlob`/`InitVar`/`AddCom`/
+`InitCase`/`SetVar` 等），**不依赖 Instructions.c**；指令执行表
+（`TabCom`/`TabFunc`）属于运行期，后续迁移时再接入。
+
+---
+
+## 3. 头文件依赖与裁剪（实测）
+
+### 3.1 直接 include
+
+- `script.y`：`config.h`、`types.h`、`libs/FGettext.h`、`libs/log.h`
+- `scanner.l`：`config.h`、`script.h`、`types.h`、`libs/Parse.h`
+- `types.h` → 9 个 fvwm 头：`fvwmlib.h`、`Module.h`、`Picture.h`、
+  `PictureUtils.h`、`PictureGraphics.h`、`Colorset.h`、`Flocale.h`、
+  `Rectangles.h`、`fsm.h`、`ftime.h`，以及 **X11 核心头**
+  （Xlib/Xutil/Xproto/Xatom/keysym、cursorfont）。
+
+### 3.2 实测结论
+
+- 系统已具备 `x11`、`xft`、`freetype2`、`fontconfig` 开发头
+  （pkg-config 可用）；**`Xcursor` 开发头缺失**（本机未装
+  libXcursor-devel），通过不定义 `HAVE_XCURSOR` 规避（解析器不使用）；
+- 复制上游 `libs/*.h`（75 个）后，生成物在 `-fsyntax-only` 下**零错误**；
+- 运行期不调用任何 Xlib/Picture/Flocale 函数（仅结构体定义与声明被
+  引用），因此无需链接完整 libfvwm3。
+
+### 3.3 stub `config.h`（原型实测可用）
+
+```c
+#ifndef COMPAT_CONFIG_H
+#define COMPAT_CONFIG_H
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+#define HAVE_XFT 1
+#define HAVE_XRENDER 1
+#define HAVE_XRANDR 1
+#define HAVE_XPM 1
+#define HAVE_SHAPE 1
+#define LOCALEDIR "/usr/share/locale"
+#endif
+```
+
+（不定义 `HAVE_XCURSOR`；`HAVE_XRANDR` 需要系统 libXrandr 头，本机具备。）
+
+---
+
+## 4. 外部符号清单（`nm -u` 实测，去除 libc）
+
+| 符号 | 来源 | compat 提供方式 |
+|---|---|---|
+| `fxcalloc` / `fxmalloc` / `fxrealloc` / `fxstrdup` | `libs/safemalloc.h` | shim（calloc/malloc/realloc/strdup；注意 `fxrealloc(void*, n, size)` 三参语义） |
+| `FGettextInit` / `FGettextSetLocalePath` | `libs/FGettext.h` | shim（no-op；后续接 `.mo`） |
+| `FGettext` / `FGettextCopy` | 同上 | shim（原样返回/strdup；Phase 3 接 gettext） |
+| `fvwm_debug` | `libs/log.h` | shim（vfprintf 到 stderr） |
+| `AllocColorset` | `libs/Colorset.h` | shim（no-op；解析器只登记编号，色表由 compat 提供） |
+| `GetNextToken` | `libs/Parse.h` | 直接编译 **vendor `libs/Parse.c`**（另需 `CopyString` → 编译 `libs/Strings.c`） |
+| `ScriptName` | 全局 | 由 compat 定义（脚本名） |
+| `numligne` | scanner 定义 | 无需提供 |
+| `yylex`/`yylval`/`yywrap` | parser/scanner 互连 | 链接两个生成物 + `libyywrap.c` 即解决 |
+
+**原型验证命令（/tmp/parser-probe，已成功）**：
+
+```
+cc -c script.c scanner.c Parse.c Strings.c shim.c harness.c ...
+./probe ActionForm   →   title=Question size=400x134 objects=6
+```
+
+---
+
+## 5. 推荐构建接入方案
+
+### 5.1 目录布局（Phase 2 落地时）
+
+```
+compat/
+  parser/
+    include/config.h        # 上述 stub（feature 宏）
+    shim.c                  # 9 个符号的实现（后续逐步替换为真实实现）
+    parser-entry.c          # parse_script_file(): InitVarGlob + yyin + yyparse
+    meson.build
+  vendor/fvwm3/
+    FvwmScript/             # 已 vendor（含预生成 script.c/scanner.c）
+    libs/                   # 已 vendor 子集；补：全部 *.h + Parse.c/Strings.c/safemalloc? 
+```
+
+vendor 补充策略：**只补头文件 + `Parse.c`/`Strings.c`**（符号表证明足够），
+不引入 `Picture*.c`/`Flocale.c` 等实现。
+
+### 5.2 meson
+
+- **默认编译预生成 `script.c`/`scanner.c`**：保证与上游字节一致、构建无
+  bison/flex 版本依赖；
+- **可选 `-Dregenerate-grammar=true`**：`custom_target` 调用 bison/flex
+  从 vendor `script.y`/`scanner.l` 生成到 build 目录（构建机已有
+  bison/flex）；两种产物接口一致；
+- 链接：`compat-parser` 静态库（script.o/scanner.o/Parse.o/Strings.o/
+  libyywrap.o/shim.o），供 `fvwmscript-wl` 追加依赖；
+- 头文件搜索路径：`compat/parser/include`（config.h）+
+  `compat/vendor/fvwm3/libs`（fvwm 头）+ `compat/vendor/fvwm3/FvwmScript`。
+
+### 5.3 解析入口
+
+```c
+/* compat/parser/parser-entry.h */
+int compat_parse_script(const char *path, const char *script_name);
+/* 内部：InitVarGlob(); yyin=fopen(path); yyparse(); 校验 scriptprop/nbobj */
+```
+
+曝光给 `fvwmscript-wl` 的数据：`scriptprop`（窗口属性）、`tabobj`/`nbobj`
+（控件）、`TabIObj`/`TabCObj`（case/指令块）。原型已证明这些全局在解析后
+可直接读取。
+
+---
+
+## 6. 执行引擎迁移（Phase 2 后半 → Phase 3）
+
+当前 `fvwmscript-wl` 使用行数组 + 手写解释器（Phase 1 成果，行为已被
+十四项测试锁定）。迁移分三步，保证始终可回退：
+
+1. **双解析（2a）**：生成解析器只做**校验与统计**（对象数/case 数/
+   指令数），与手写解析结果对比，14 项测试保持绿；
+2. **执行切换（2b）**：以 `Bloc/Instr` 表替代行数组；`exec_script_statement`
+   改为按 `Bloc->TabInstr[i].Type` 分派（`TabCom` 表由 compat 实现，
+   现有命令/函数语义不变）；`Init`/事件块统一走 Bloc；
+3. **全控件（2c）**：补齐 List/Menu/PopupMenu/H·VScrollBar/Dipstick/
+   MiniScroll/SwallowExec 等控件（Phase 2/3 主体）。
+
+风险控制：每一步保留旧解析器开关（构建选项或环境变量），14 项验收
++ 39 脚本冒烟矩阵（Phase 3 起）作为回归门。
+
+---
+
+## 7. 风险与对策
+
+| 风险 | 等级 | 对策 |
+|---|---|---|
+| `types.h` 拖入全套 fvwm/X11 头，平台差异（Xcursor 缺失等） | 🟡 中 | stub config 控制 feature 宏；头文件全 vendor；不链接 X11 实现 |
+| 预生成解析器与 bison/flex 版本耦合（上游 bison 2.3） | 🟢 低 | 默认用预生成物；可选重新生成并用测试对比 |
+| 与现有解释器的全局符号冲突（`ScriptName`/`nbobj`/`tabobj` 等） | 🟡 中 | 解析器编译为独立静态库并仅经 `compat_parse_script()` 暴露；迁移 2b 时统一到 Bloc |
+| `InitVarGlob` 等构建函数与手写结构双份状态 | 🟡 中 | 2a 阶段双解析只读对比，不共享可变状态；2b 移除手写解析 |
+| gettext/Colorset shim 语义差异 | 🟢 低 | shim 先按英文回退；Phase 3 接真实 catalog/色表 |
+| 脚本语言边缘语法与手写解析器不一致 | 🟡 中 | 39 脚本分别用两套解析器跑解析对比（对象/块计数） |
+
+---
+
+## 8. 下一步（Phase 2 实施项）
+
+| # | 工作项 | 验收 |
+|---|---|---|
+| P2-1 | vendor 补头文件（libs/*.h 全量）+ `parser/` 骨架（config.h/shim/入口）+ meson `compat-parser` | `compat-parser` 构建通过 |
+| P2-2 | 14 项测试下运行双解析对比（39 脚本解析统计工具） | 解析统计与手写一致或差异有清单 |
+| P2-3 | 执行引擎切到 Bloc（P2-2 稳后） | 14 项全绿 + 39 脚本启动数提升 |
+| P2-4 | 全控件移植（List/Menu/ScrollBar/Dipstick 等） | 控件级验收 + 冒烟矩阵扩展 |
+
+**Phase 2 门槛**：生成解析器成为唯一解析路径；39 脚本全部可解析、
+冒烟矩阵 ≥ 20 脚本可启动（全量交互留 Phase 3）。
