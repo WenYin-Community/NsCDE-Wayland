@@ -53,24 +53,42 @@ been removed; that approach is superseded by this port.
 
 ## Current state
 
-Working today: session launcher, labwc configuration (CDE decorations,
-menus, keybindings), static Broica themerc, swaylock theme, autostart
-(wallpaper/notifications/idle-lock), helper scripts.
+**Phase 0 PoC passed** (2026-11-26): `compatd` spawns the Wayland-native
+`fvwmscript-wl` module with the classic fvwm module handshake, serves
+the config dump from vendored NsCDE data, and executes the `Do{}`
+commands it sends back. The ext-workspace re-test proved labwc exposes
+all four configured desktops (the old "single workspace" observation
+was caused by `<desktops>` being nested inside `<core>` in our rc.xml —
+fixed).
 
-**The compatibility layer is not implemented yet** — this repository
-currently provides the session scaffolding it will plug into.
+Working today:
+
+- session launcher, labwc configuration (CDE decorations, menus,
+  keybindings), static Broica themerc, swaylock theme, autostart
+  (wallpaper/notifications/idle-lock), helper scripts;
+- compatibility layer PoC: `compat/compatd`, `compat/libfvwmscript`
+  (language-subset frontend: window + PushButton + `Do{}`),
+  `compat/tools/wsprobe`, end-to-end test under headless labwc.
+
+Next: Phase 1 (real scripts ActionForm/InputForm/ExecDialog, full
+command subset, vendor install rules).
+
+```sh
+make compat        # build the C compatibility layer (meson + ninja)
+make test-compat   # Phase 0 acceptance under headless labwc
+```
 
 ## Repository layout
 
 | Path | Purpose |
 |---|---|
+| `compat/` | Compatibility layer (C/meson): `compatd/`, `libfvwmscript/`, `proto/`, `tools/`, `test/` |
+| `compat/vendor/fvwm3/` | Vendored FvwmScript sources + protocol libs (UPSTREAM.md) |
+| `vendor/nscde/` | Vendored NsCDE data/tools: scripts, nscde_tools, fvwmconf, palettes, icons, backdrops, fontsets, po |
 | `wayland/bin/` | `nscde-wayland` launcher, app-menu pipemenu filter, exit dialog, colorpicker, verifier |
 | `wayland/labwc/` | `rc.xml` / `menu.xml` / `autostart` / `environment` templates |
 | `wayland/theme/` | Openbox-style themerc (Broica) |
 | `wayland/icons/`, `wayland/backdrops/` | runtime PNG resources |
-| `icons-src/`, `backdrops-src/` | original CDE XPM sources (168 backdrops) |
-| `palettes/` | all 82 NsCDE `.dp` palettes |
-| `defaults/` | `FrontPanel.actions`, `Subpanels.actions`, `WSM.conf` — panel data, same format as the X11 session |
 
 ## Dependencies
 
@@ -115,7 +133,8 @@ nscde-verify        # installation self-check (files, deps, XML syntax)
 
 ## Design documents
 
-- `docs/wayland-port-plan.md` — historical implementation log of the
-  earlier Python-based port (phases 0-5, findings R1-R23). The protocol
-  findings (labwc `-C`, menu.xml restrictions, ext-workspace status)
-  still apply; the Python panel route is retired.
+- `docs/fvwmscript-compat-evaluation.md` — **current master plan**: full
+  evaluation of the FvwmScript compatibility layer (source-code findings
+  from fvwm3/labwc/NsCDE, labwc change tiers and the no-fork verdict,
+  compatd/libfvwmscript architecture, FVWM command mapping, phased
+  implementation plan, grill review decisions Q1-Q11, Phase 0 results).

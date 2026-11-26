@@ -22,7 +22,7 @@ SED_SUBST = sed \
 BIN_PLAIN = nscde-app-menu nscde-exit nscde-colorpicker
 BIN_TEMPLATE = nscde-wayland nscde-verify
 
-.PHONY: all build install uninstall clean
+.PHONY: all build install uninstall clean compat test-compat
 
 all: build
 
@@ -57,10 +57,10 @@ install: build
 	install -m 644 build/session/nscde-wayland.desktop $(DESTDIR)$(SESSIONDIR)/
 	cp -a wayland/icons $(DESTDIR)$(DATADIR)/
 	cp -a wayland/backdrops $(DESTDIR)$(DATADIR)/
-	cp -a palettes $(DESTDIR)$(DATADIR)/
-	cp -a defaults $(DESTDIR)$(DATADIR)/
-	cp -a icons-src $(DESTDIR)$(DATADIR)/
-	cp -a backdrops-src $(DESTDIR)$(DATADIR)/
+	cp -a vendor/nscde/data/palettes $(DESTDIR)$(DATADIR)/
+	cp -a vendor/nscde/data/defaults $(DESTDIR)$(DATADIR)/
+	cp -a vendor/nscde/data/icons $(DESTDIR)$(DATADIR)/icons-src
+	cp -a vendor/nscde/data/backdrops $(DESTDIR)$(DATADIR)/backdrops-src
 	@echo "Installed to $(DESTDIR)$(PREFIX)"
 
 uninstall:
@@ -77,3 +77,13 @@ uninstall:
 
 clean:
 	rm -rf build
+	rm -rf compat/build
+
+# Compatibility layer (Phase 0 PoC): compatd + fvwmscript-wl + tools.
+compat:
+	@command -v meson >/dev/null 2>&1 || { echo "meson is required"; exit 1; }
+	@test -d compat/build || meson setup compat/build compat
+	ninja -C compat/build
+
+test-compat: compat
+	compat/test/phase0.sh

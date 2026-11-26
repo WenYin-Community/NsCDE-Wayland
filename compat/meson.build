@@ -1,0 +1,38 @@
+project('nscde-compat', 'c',
+  version : '0.1.0',
+  license : 'GPL-3.0-or-later',
+  default_options : [
+    'c_std=c11',
+    'warning_level=2',
+    'buildtype=debugoptimized',
+  ])
+
+wayland_dep = dependency('wayland-client')
+wayland_protos = dependency('wayland-protocols', version : '>= 1.34')
+wpp_pkgdatadir = wayland_protos.get_variable(pkgconfig : 'pkgdatadir')
+
+scanner = find_program('wayland-scanner')
+
+gen_wayland_header = generator(scanner,
+  output : '@BASENAME@-client-protocol.h',
+  arguments : ['client-header', '@INPUT@', '@OUTPUT@'])
+
+gen_wayland_code = generator(scanner,
+  output : '@BASENAME@-protocol.c',
+  arguments : ['private-code', '@INPUT@', '@OUTPUT@'])
+
+xdg_shell_xml = join_paths(wpp_pkgdatadir, 'stable', 'xdg-shell', 'xdg-shell.xml')
+ext_workspace_xml = join_paths(wpp_pkgdatadir, 'staging', 'ext-workspace',
+  'ext-workspace-v1.xml')
+
+# Shared module-protocol primitives (fvwm3 wire format).
+subdir('proto')
+
+# PoC ext-workspace probe and, later, event-bridge helpers.
+subdir('tools')
+
+# The FvwmScript-compatible Wayland frontend (PoC stage).
+subdir('libfvwmscript')
+
+# The session daemon replacing FVWM's service surface.
+subdir('compatd')

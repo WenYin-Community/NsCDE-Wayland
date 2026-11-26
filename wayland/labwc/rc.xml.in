@@ -9,19 +9,21 @@
 <labwc_config>
 
   <core>
-    <desktops number="4">
-      <names>
-        <name>One</name>
-        <name>Two</name>
-        <name>Three</name>
-        <name>Four</name>
-      </names>
-    </desktops>
     <gap>0</gap>
     <adaptiveSync>no</adaptiveSync>
     <allowTearing>no</allowTearing>
     <reuseOutputMode>no</reuseOutputMode>
   </core>
+
+  <!-- labwc only parses <desktops> at the root level, not inside <core>. -->
+  <desktops number="4">
+    <names>
+      <name>One</name>
+      <name>Two</name>
+      <name>Three</name>
+      <name>Four</name>
+    </names>
+  </desktops>
 
   <theme>
     <name>NsCDE</name>

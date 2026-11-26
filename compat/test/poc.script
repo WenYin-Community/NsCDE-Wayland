@@ -1,0 +1,20 @@
+#
+# Phase 0 PoC script — uses the classic FvwmScript language subset.
+#
+WindowTitle {NsCDE Wayland PoC}
+WindowSize 240 84
+
+Widget 1
+Property
+   Position 12 12
+   Size 216 60
+   Type PushButton
+   Title {Click Me}
+
+Main
+   Case message of
+   SingleClic :
+   Begin
+      Do {Exec exec sh -c "date > /tmp/nscde-poc-click.log"}
+   End
+End

@@ -11,42 +11,54 @@
 - 旧代码尽量不改：bison/flex 语法源（fvwm3 `script.y`/`scanner.l`）与
   脚本本体零改动，重写集中在窗口/渲染后端；
 - labwc **不 fork**：0 行改动，兼容层只用公开协议（wlr-foreign-toplevel、
-  ext-workspace、layer-shell、SIGHUP）。
+  ext-workspace、layer-shell、SIGHUP）；
+- **数据完全独立**（Q3/Q8/Q9）：NsCDE 脚本/配置/工具 vendor 到
+  `vendor/nscde/`，运行时不读系统 NsCDE 安装。
 
-规划中的核心组件（尚未落地）：
+核心组件（Phase 0 PoC 已落地）：
 
-- `fvwm-compatd`：会话守护，替代 FVWM 本体的服务面——模块孵化（argv 双
-  管道 fd，见 fvwm3 `fvwm/module_list.c`）、`M_CONFIG_INFO` 配置流合成、
-  FVWM 命令子集解释器、窗口事件桥、InfoStore、FrontPanel 宿主；
-- `libfvwmscript`：fvwm3 FvwmScript 移植库，双形态——对话框走独立进程 +
-  xdg-shell；applet 在面板宿主进程内以 wl_subsurface 嵌入（Swallow 的
-  唯一可行等价物）。
+- `compat/compatd/`：会话守护，替代 FVWM 本体的服务面——模块孵化（argv
+  双管道 fd）、`M_CONFIG_INFO` 配置流合成、FVWM 命令子集解释器、
+  InfoStore、定时任务；窗口事件桥（foreign-toplevel/ext-workspace）为
+  Phase 4 待办；
+- `compat/libfvwmscript/`：`fvwmscript-wl`，Wayland 原生 FvwmScript 前端
+  （xdg-shell + shm + cairo + Pango）；当前为语言子集 PoC，Phase 2/3 接入
+  完整 `script.y` 解析与全部控件；applet 形态（面板宿主进程内
+  wl_subsurface）在 Phase 4；
+- `compat/proto/`：fvwm3 模块协议库（字节级兼容，双向 framing 不同：
+  模块→fvwm 为文本帧，fvwm→模块为数据包）；
+- `compat/tools/wsprobe.c`：ext-workspace-v1 C 客户端（事件桥首块代码）；
+- `compat/test/phase0.sh`：headless labwc 端到端验收。
 
 参考源码树：`/home/zemi/MyWork/fvwm3`（模块协议）、`/home/zemi/MyWork/labwc`
 （能力边界）、`/home/zemi/MyDev/NsCDE`（脚本与数据）。
 
 ## 目录
 
+- `compat/`：兼容层（C，meson）。`compat/build/` 为构建产物（忽略）。
+- `compat/vendor/fvwm3/`：FvwmScript 源码 + 协议库子集（UPSTREAM.md）。
+- `vendor/nscde/`：NsCDE 数据/工具全量（UPSTREAM.md）：
+  `lib/scripts/`（39 脚本）、`nscde_tools/`、`data/{fvwm,defaults,palettes,
+  icons,backdrops,fontsets}/`、`po/`。
 - `wayland/bin/`：会话启动器及辅助命令（nscde-app-menu/exit/colorpicker/verify）。
 - `wayland/labwc/`：`rc.xml`、`menu.xml`、`autostart`、`environment` 源模板。
 - `wayland/theme/`：labwc/Openbox 主题（Broica 静态默认）。
-- `wayland/icons/`、`wayland/backdrops/`：运行时资源；`icons-src/`、
-  `backdrops-src/` 为原始 XPM 资源（gdk-pixbuf 可直接读 XPM，无需转换）。
-- `palettes/`：82 个 `.dp` 色板；`defaults/`：FrontPanel/Subpanels/WSM 数据
-  （沿用 X11 会话格式，compatd 将直接解析）。
-- `build/`：Makefile 重建产物，勿手改勿提交。
+- `wayland/icons/`、`wayland/backdrops/`：运行时 PNG 资源。
+- `build/`：根 Makefile 产物，勿手改勿提交。
 
 ## 构建与验证
 
 ```sh
 make                                      # 模板替换 → build/
-make clean
+make compat                               # 兼容层：meson + ninja
+make test-compat                          # Phase 0 端到端验收（headless labwc）
 make install DESTDIR=/tmp/nscde-stage     # 分阶段安装
 ```
 
-无自动化测试/lint/typecheck。聚焦检查：
+兼容层聚焦检查：
 
 ```sh
+ninja -C compat/build
 bash -n wayland/bin/nscde-wayland.in
 sh -n wayland/labwc/autostart.in wayland/bin/nscde-verify
 sh -n wayland/bin/nscde-exit wayland/bin/nscde-colorpicker
@@ -54,26 +66,30 @@ python3 -m py_compile wayland/bin/nscde-app-menu
 xmllint --noout wayland/labwc/rc.xml.in wayland/labwc/menu.xml.in
 ```
 
-安装后跑 `nscde-verify`（依赖/文件/XML 检查）。新增安装文件必须同步
-根 `Makefile` 的 build/install/uninstall 三个目标。
+安装后跑 `nscde-verify`。新增安装文件必须同步根 `Makefile` 的
+build/install/uninstall 三个目标。
 
 ## 修改约定
 
 - 只改源文件和 `.in` 模板；`@PREFIX@`/`@DATADIR@`/`@BINDIR@`/`@VERSION@`
   由 Makefile 替换（`@LIBDIR@` 已随 Python 库删除）。
+- vendored 文件（`compat/vendor/fvwm3/`、`vendor/nscde/`）保持上游原样；
+  本地改动必须记录到对应 UPSTREAM.md。
 - 现存 Python 仅 `nscde-app-menu`（pipemenu XML 过滤，stdlib-only，无 GTK）。
-  新功能按新方向用 C（wayland-client/cairo）实现，勿再引入 PyGTK。
+  新功能用 C（wayland-client/cairo），勿再引入 PyGTK。
 - 用户 labwc 配置在 `${XDG_CONFIG_HOME:-~/.config}/nscde-wayland/labwc`，
   存在可读 `rc.xml` 时整目录优先于系统配置。
 
 ## labwc/Wayland 关键事实（改兼容层前必读）
 
 - labwc 0.20+ 用 `-C <目录>` 加载配置目录；`-c` 是单文件。
+- **`<desktops>` 必须放在 `<labwc_config>` 根级，不能嵌在 `<core>` 内**。
+  嵌错会被静默忽略、只有 1 个默认 workspace——旧 R16「ext-workspace 单
+  workspace」的根因就是这个（Phase 0 实测修正，见评估文档 §9/§14）。
+- ext-workspace-v1 行为正确（每 workspace 一 handle、ACTIVATE、切换
+  set_active，`src/workspaces.c`）；用正式版协议 XML 绑定。
 - 无 IPC：重载走 SIGHUP/`--reconfigure`，退出 `--exit`；进程控制仅信号
   与 Wayland 协议（README 明示拒绝 dbus/IPC/插件）。
-- ext-workspace-v1 实现正确（每 workspace 一 handle、ACTIVATE、切换
-  set_active，`src/workspaces.c`）；旧「单 workspace」实测（R16）疑为
-  pywayland 旧 draft XML 误判——写兼容层时用正式版协议 XML 复测。
 - windowRules：identifier/title 匹配 + 嵌套 action（`ON_FIRST_MAP` 一次性）；
   定位用 `MoveTo`；有 `skipTaskbar`/`serverDecoration`/`fixedPosition`。
 - 跨客户端窗口嵌入（swallow/reparent）在 Wayland 协议层不存在；唯一
@@ -81,11 +97,19 @@ xmllint --noout wayland/labwc/rc.xml.in wayland/labwc/menu.xml.in
 - 标题栏布局保持 `menu:iconify,max`（CDE 无关闭按钮是有意设计）。
 - 模块协议线格式见 fvwm3 `libs/Module.h`：`START_FLAG` + 4×ulong 包头，
   256 ulong 包体；`M_CONFIG_INFO` 流须含 ImagePath/Colorset/*FvwmScript*
-  行，以 `M_END_CONFIG_INFO` 结束。
+  行，以 `M_END_CONFIG_INFO` 结束。两套 framing 不可混用。
+- `Main.fvwmconf` 的 `$[NSCDE_LIBDIR]` 等变量需 compatd 在解析前注入，
+  否则 `*FvwmScriptPath` 展开为空。
+- xdg-shell v4 起服务端会发 `configure_bounds`，监听器必须注册，否则
+  libwayland 终止客户端。
 
 ## 文档可信度
 
+- **`docs/fvwmscript-compat-evaluation.md`：当前主方案**——完整移植评估
+  （三路源码调研事实、labwc 改动分档与 fork 判据、compatd/libfvwmscript
+  架构、命令映射表、Phase 0-5 实施计划），含两轮 grilling 审核决议
+  Q1-Q11（§13）与 **Phase 0 执行结果（§14）**。实施前必读。
 - 根 `README.md` 与根 `Makefile`：当前仓库事实。
 - `wayland/README.md`：旧 Python 方案验收清单，仅历史参考。
-- `docs/wayland-port-plan.md`：旧移植实施记录（R1-R23），其中协议实测
-  结论（R6-R8、R16）仍有价值，但 Python 路线（R15/R17-R23）已被废弃。
+- `docs/wayland-port-plan.md`：已不存在（用户在会话中删除）；其 R6-R8
+  协议结论已并入本文件与评估文档。

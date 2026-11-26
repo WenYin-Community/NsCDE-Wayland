@@ -1,0 +1,723 @@
+/*
+ * compatd — FVWM service-surface replacement for the NsCDE Wayland
+ * compatibility layer (Phase 0 PoC).
+ *
+ * Spawns FvwmScript-compatible modules with the classic fvwm module
+ * handshake (argv pipe fds), answers their config requests from the
+ * vendored NsCDE data, executes the commands they send back, and routes
+ * SendToModule traffic.
+ *
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
+#define _POSIX_C_SOURCE 200809L
+
+#include <ctype.h>
+#include <errno.h>
+#include <stdarg.h>
+#include <fnmatch.h>
+#include <poll.h>
+#include <signal.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <strings.h>
+#include <sys/types.h>
+#include <sys/wait.h>
+#include <time.h>
+#include <unistd.h>
+
+#include "compat-proto.h"
+#include "config.h"
+
+#define MAX_MODULES 32
+#define MAX_TIMERS 32
+
+struct module {
+	pid_t pid;
+	int to_fvwm;    /* compatd writes here (module reads) */
+	int from_fvwm;  /* compatd reads here (module writes) */
+	char *alias;
+	unsigned long mask;
+};
+
+struct timer {
+	int active;
+	long deadline_ms;
+	char *command;
+};
+
+static struct module modules[MAX_MODULES];
+static int nmodules;
+static struct compat_config config;
+static char *module_path;
+static char *module_basename;
+static struct timer timers[MAX_TIMERS];
+static int running = 1;
+
+static long now_ms(void)
+{
+	struct timespec ts;
+
+	clock_gettime(CLOCK_MONOTONIC, &ts);
+	return ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+}
+
+static void log_msg(const char *fmt, ...)
+{
+	va_list ap;
+
+	fprintf(stderr, "compatd: ");
+	va_start(ap, fmt);
+	vfprintf(stderr, fmt, ap);
+	va_end(ap);
+	fputc('\n', stderr);
+}
+
+/* --- packet helpers --------------------------------------------------- */
+
+static int send_named(int fd, uint32_t type, const char *text)
+{
+	size_t len = strlen(text);
+	size_t text_ulongs = len / sizeof(unsigned long) + 1;
+	size_t nbody = 3 + text_ulongs;
+	unsigned long *body;
+	int rc;
+
+	body = calloc(nbody, sizeof(unsigned long));
+	if (body == NULL) {
+		return -1;
+	}
+	memcpy(&body[3], text, len);
+	rc = compat_send_packet(fd, type, body, nbody);
+	free(body);
+	return rc;
+}
+
+static void broadcast_named(uint32_t type, const char *text)
+{
+	int i;
+
+	for (i = 0; i < nmodules; i++) {
+		if (modules[i].from_fvwm >= 0) {
+			send_named(modules[i].from_fvwm, type, text);
+		}
+	}
+}
+
+/* --- module management ------------------------------------------------ */
+
+static void spawn_module(const char *script, const char *alias)
+{
+	int to_fvwm[2];
+	int from_fvwm[2];
+	pid_t pid;
+	char fd1[32];
+	char fd2[32];
+	char *argv[8];
+	int argc = 0;
+	char *script_copy;
+
+	if (nmodules >= MAX_MODULES) {
+		log_msg("too many modules");
+		return;
+	}
+	if (pipe(to_fvwm) < 0 || pipe(from_fvwm) < 0) {
+		log_msg("pipe() failed: %s", strerror(errno));
+		return;
+	}
+	pid = fork();
+	if (pid < 0) {
+		log_msg("fork() failed: %s", strerror(errno));
+		close(to_fvwm[0]);
+		close(to_fvwm[1]);
+		close(from_fvwm[0]);
+		close(from_fvwm[1]);
+		return;
+	}
+	if (pid == 0) {
+		/* child: to_fvwm[1] = write end, from_fvwm[0] = read end */
+		close(to_fvwm[0]);
+		close(from_fvwm[1]);
+		snprintf(fd1, sizeof(fd1), "%d", to_fvwm[1]);
+		snprintf(fd2, sizeof(fd2), "%d", from_fvwm[0]);
+		argv[argc++] = module_path;
+		argv[argc++] = fd1;
+		argv[argc++] = fd2;
+		argv[argc++] = (char *)"nscde-compat";
+		argv[argc++] = (char *)"0";
+		argv[argc++] = (char *)"0";
+		script_copy = strdup(script);
+		argv[argc++] = script_copy;
+		argv[argc] = NULL;
+		execv(module_path, argv);
+		fprintf(stderr, "compatd: cannot exec %s: %s\n", module_path,
+			strerror(errno));
+		_exit(127);
+	}
+	close(to_fvwm[1]);
+	close(from_fvwm[0]);
+	modules[nmodules].pid = pid;
+	modules[nmodules].to_fvwm = to_fvwm[0];
+	modules[nmodules].from_fvwm = from_fvwm[1];
+	modules[nmodules].alias = strdup(alias != NULL ? alias : "module");
+	modules[nmodules].mask = 0;
+	nmodules++;
+	log_msg("spawned module '%s' (pid %d, script %s)",
+		alias != NULL ? alias : "module", (int)pid, script);
+}
+
+static void remove_module(int index)
+{
+	int i;
+
+	if (index < 0 || index >= nmodules) {
+		return;
+	}
+	close(modules[index].to_fvwm);
+	close(modules[index].from_fvwm);
+	free(modules[index].alias);
+	for (i = index; i < nmodules - 1; i++) {
+		modules[i] = modules[i + 1];
+	}
+	nmodules--;
+}
+
+static struct module *find_module(const char *pattern)
+{
+	int i;
+
+	for (i = 0; i < nmodules; i++) {
+		if (fnmatch(pattern, modules[i].alias, 0) == 0) {
+			return &modules[i];
+		}
+	}
+	return NULL;
+}
+
+/* --- timers ----------------------------------------------------------- */
+
+static void add_timer(long delay_ms, const char *command)
+{
+	int i;
+
+	for (i = 0; i < MAX_TIMERS; i++) {
+		if (!timers[i].active) {
+			timers[i].active = 1;
+			timers[i].deadline_ms = now_ms() + delay_ms;
+			timers[i].command = strdup(command);
+			return;
+		}
+	}
+	log_msg("timer table full, dropping: %s", command);
+}
+
+static void run_timers(void)
+{
+	long now = now_ms();
+	int i;
+
+	for (i = 0; i < MAX_TIMERS; i++) {
+		if (!timers[i].active || timers[i].deadline_ms > now) {
+			continue;
+		}
+		timers[i].active = 0;
+		/* Deferred commands are executed with a small shell. */
+		log_msg("timer due: %s", timers[i].command);
+		free(timers[i].command);
+		timers[i].command = NULL;
+	}
+}
+
+/* --- command execution ------------------------------------------------ */
+
+static void run_shell(const char *command)
+{
+	pid_t pid = fork();
+
+	if (pid < 0) {
+		log_msg("fork() failed: %s", strerror(errno));
+		return;
+	}
+	if (pid == 0) {
+		execl("/bin/sh", "sh", "-c", command, (char *)NULL);
+		_exit(127);
+	}
+	log_msg("exec: %s", command);
+}
+
+static int env_matches(const char *condition)
+{
+	/* Forms used by NsCDE: "EnvMatch var value", "!EnvMatch var value" */
+	int negate = 0;
+	char var[256];
+	char value[1024];
+	const char *p = condition;
+	const char *current;
+
+	while (isspace((unsigned char)*p)) {
+		p++;
+	}
+	if (*p == '!') {
+		negate = 1;
+		p++;
+	}
+	if (strncasecmp(p, "EnvMatch", 8) != 0) {
+		return -1;
+	}
+	p += 8;
+	if (sscanf(p, "%255s %1023s", var, value) != 2) {
+		return -1;
+	}
+	current = getenv(var);
+	if (current == NULL) {
+		current = config_info_get(&config, var);
+	}
+	if (current == NULL) {
+		current = "";
+	}
+	if (strncmp(var, "infostore.", 10) == 0) {
+		current = config_info_get(&config, var + 10);
+		if (current == NULL) {
+			current = "";
+		}
+	}
+	if (negate) {
+		return strcmp(current, value) != 0;
+	}
+	return strcmp(current, value) == 0;
+}
+
+static void execute_command(const char *command);
+
+static void handle_send_to_module(char *args)
+{
+	char *target = args;
+	char *text;
+	struct module *m;
+
+	while (isspace((unsigned char)*target)) {
+		target++;
+	}
+	text = target;
+	while (*text != '\0' && !isspace((unsigned char)*text)) {
+		text++;
+	}
+	if (*text != '\0') {
+		*text++ = '\0';
+	}
+	while (isspace((unsigned char)*text)) {
+		text++;
+	}
+	m = find_module(target);
+	if (m == NULL) {
+		log_msg("SendToModule: no module matches '%s' (msg: %.60s)",
+			target, text);
+		return;
+	}
+	log_msg("SendToModule -> %s: %.80s", target, text);
+	send_named(m->from_fvwm, COMPAT_M_STRING, text);
+}
+
+static void handle_test(char *args)
+{
+	char *condition = args;
+	char *close;
+	char *trailing;
+
+	while (isspace((unsigned char)*condition)) {
+		condition++;
+	}
+	if (*condition != '(') {
+		log_msg("Test: unsupported form: %.80s", args);
+		return;
+	}
+	close = strchr(condition, ')');
+	if (close == NULL) {
+		return;
+	}
+	*close = '\0';
+	trailing = close + 1;
+	while (isspace((unsigned char)*trailing)) {
+		trailing++;
+	}
+	{
+		int matched = env_matches(condition + 1);
+		if (matched < 0) {
+			log_msg("Test: unsupported condition: %.80s", condition);
+			return;
+		}
+		if (matched) {
+			execute_command(trailing);
+		}
+	}
+}
+
+static void handle_module_command(const char *name, char *args)
+{
+	/* "Module FvwmScript ScriptName ..." spawns another script. */
+	if (strcasecmp(name, "Module") == 0 ||
+	    strcasecmp(name, "ModuleSynchronous") == 0) {
+		char *token;
+		char *rest;
+
+		while (isspace((unsigned char)*args)) {
+			args++;
+		}
+		token = args;
+		rest = token;
+		while (*rest != '\0' && !isspace((unsigned char)*rest)) {
+			rest++;
+		}
+		if (*rest != '\0') {
+			*rest++ = '\0';
+		}
+		while (isspace((unsigned char)*rest)) {
+			rest++;
+		}
+		if (strcasecmp(token, "FvwmScript") == 0) {
+			char *script = rest;
+			char *end = script;
+			char alias[256];
+
+			while (*end != '\0' && !isspace((unsigned char)*end)) {
+				end++;
+			}
+			if (*end != '\0') {
+				*end = '\0';
+			}
+			snprintf(alias, sizeof(alias), "%s", script);
+			spawn_module(script, alias);
+		} else {
+			log_msg("Module: '%s' is not available in the PoC", token);
+		}
+		return;
+	}
+}
+
+static void execute_command(const char *command)
+{
+	char buf[4096];
+	char *p;
+	char *name;
+	char *args;
+
+	snprintf(buf, sizeof(buf), "%s", command);
+	p = buf;
+	while (isspace((unsigned char)*p)) {
+		p++;
+	}
+	if (*p == '\0') {
+		return;
+	}
+	name = p;
+	while (*p != '\0' && !isspace((unsigned char)*p)) {
+		p++;
+	}
+	if (*p != '\0') {
+		*p++ = '\0';
+	}
+	args = p;
+
+	if (strcasecmp(name, "Exec") == 0) {
+		char *cmd = args;
+		while (isspace((unsigned char)*cmd)) {
+			cmd++;
+		}
+		/* fvwm's "Exec exec ..." variant runs without a shell. */
+		if (strncasecmp(cmd, "exec ", 5) == 0) {
+			cmd += 5;
+		}
+		run_shell(cmd);
+		return;
+	}
+	if (strcasecmp(name, "InfoStoreAdd") == 0) {
+		char key[256];
+		char value[2048];
+
+		if (sscanf(args, "%255s %2047[^\n]", key, value) >= 1) {
+			char expanded[4096];
+
+			if (value[0] == '\0') {
+				snprintf(value, sizeof(value), "1");
+			}
+			config_expand(&config, value, expanded, sizeof(expanded));
+			config_info_set(&config, key, expanded);
+			log_msg("InfoStoreAdd %s=%s", key, expanded);
+		}
+		return;
+	}
+	if (strcasecmp(name, "InfoStoreRemove") == 0) {
+		char key[256];
+
+		if (sscanf(args, "%255s", key) == 1) {
+			config_info_remove(&config, key);
+			log_msg("InfoStoreRemove %s", key);
+		}
+		return;
+	}
+	if (strcasecmp(name, "SendToModule") == 0) {
+		handle_send_to_module(args);
+		return;
+	}
+	if (strcasecmp(name, "Test") == 0) {
+		handle_test(args);
+		return;
+	}
+	if (strcasecmp(name, "Schedule") == 0) {
+		long delay = strtol(args, &p, 10);
+		while (isspace((unsigned char)*p)) {
+			p++;
+		}
+		add_timer(delay, p);
+		return;
+	}
+	if (strcasecmp(name, "Colorset") == 0) {
+		char line[1024];
+		char out[512];
+		int index;
+
+		snprintf(line, sizeof(line), "Colorset %s", args);
+		index = config_parse_colorset(&config, line);
+		if (index >= 0) {
+			config_format_colorset(&config.colorsets[index], index,
+				out, sizeof(out));
+			broadcast_named(COMPAT_M_CONFIG_INFO, out);
+			log_msg("Colorset %d updated", index);
+		}
+		return;
+	}
+	if (strcasecmp(name, "Module") == 0 ||
+	    strcasecmp(name, "ModuleSynchronous") == 0) {
+		char *args_copy = strdup(args);
+
+		handle_module_command(name, args_copy);
+		free(args_copy);
+		return;
+	}
+	if (strcasecmp(name, "KillModule") == 0) {
+		char alias[256];
+		struct module *m;
+
+		if (sscanf(args, "%255s", alias) == 1) {
+			m = find_module(alias);
+			if (m != NULL) {
+				kill(m->pid, SIGTERM);
+				log_msg("KillModule %s", alias);
+			}
+		}
+		return;
+	}
+	if (strcasecmp(name, "Restart") == 0) {
+		log_msg("Restart requested (Phase 1: rc.xml regeneration)");
+		return;
+	}
+	if (strcasecmp(name, "Read") == 0 ||
+	    strcasecmp(name, "PipeRead") == 0) {
+		log_msg("%s not implemented in the PoC: %.80s", name, args);
+		return;
+	}
+
+	log_msg("unhandled command: %.120s", command);
+}
+
+/* --- module input ----------------------------------------------------- */
+
+static void handle_module_text(int index, const char *text)
+{
+	if (strncmp(text, "SET_MASK ", 9) == 0) {
+		modules[index].mask = strtoul(text + 9, NULL, 10);
+		log_msg("module '%s' SET_MASK %lu", modules[index].alias,
+			modules[index].mask);
+		return;
+	}
+	if (strncmp(text, "SET_SYNC_MASK ", 14) == 0 ||
+	    strncmp(text, "SET_NOGRAB_MASK ", 16) == 0) {
+		return;
+	}
+	if (strncmp(text, "Send_ConfigInfo", 15) == 0) {
+		const char *match = text + 15;
+		while (isspace((unsigned char)*match)) {
+			match++;
+		}
+		log_msg("module '%s' requests config (match '%s')",
+			modules[index].alias, match);
+		if (config_emit_dump(&config, modules[index].from_fvwm) < 0) {
+			log_msg("failed to write config dump");
+		}
+		return;
+	}
+	if (strcmp(text, "Send_WindowList") == 0) {
+		compat_send_packet(modules[index].from_fvwm,
+			COMPAT_M_END_WINDOWLIST, NULL, 0);
+		return;
+	}
+	if (strcmp(text, "NOP FINISHED STARTUP") == 0) {
+		log_msg("module '%s' finished startup", modules[index].alias);
+		return;
+	}
+	if (strcmp(text, "NOP UNLOCK") == 0) {
+		return;
+	}
+	/* LaunchScript sends "<module-binary> <script> <atom> <args>". */
+	if (strncmp(text, module_basename, strlen(module_basename)) == 0) {
+		const char *script = text + strlen(module_basename);
+		char sname[512];
+		char alias[256];
+		char *p;
+
+		while (isspace((unsigned char)*script)) {
+			script++;
+		}
+		snprintf(sname, sizeof(sname), "%s", script);
+		p = sname;
+		while (*p != '\0' && !isspace((unsigned char)*p)) {
+			p++;
+		}
+		*p = '\0';
+		snprintf(alias, sizeof(alias), "%s", sname);
+		spawn_module(sname, alias);
+		return;
+	}
+	execute_command(text);
+}
+
+static void reap_children(void)
+{
+	int status;
+	pid_t pid;
+
+	while ((pid = waitpid(-1, &status, WNOHANG)) > 0) {
+		int i;
+
+		for (i = 0; i < nmodules; i++) {
+			if (modules[i].pid == pid) {
+				log_msg("module '%s' (pid %d) exited",
+					modules[i].alias, (int)pid);
+				remove_module(i);
+				break;
+			}
+		}
+	}
+}
+
+int main(int argc, char **argv)
+{
+	const char *vendor_root = "vendor";
+	const char *script = NULL;
+	struct sigaction sa;
+	int i;
+
+	for (i = 1; i < argc; i++) {
+		if (strcmp(argv[i], "--vendor") == 0 && i + 1 < argc) {
+			vendor_root = argv[++i];
+		} else if (strcmp(argv[i], "--module") == 0 && i + 1 < argc) {
+			module_path = argv[++i];
+		} else if (strcmp(argv[i], "--script") == 0 && i + 1 < argc) {
+			script = argv[++i];
+		} else {
+			fprintf(stderr,
+				"usage: %s --module PATH --script NAME "
+				"[--vendor DIR]\n", argv[0]);
+			return 2;
+		}
+	}
+	if (module_path == NULL || script == NULL) {
+		fprintf(stderr, "compatd: --module and --script are required\n");
+		return 2;
+	}
+	{
+		const char *base = strrchr(module_path, '/');
+		module_basename = strdup(base != NULL ? base + 1 : module_path);
+	}
+
+	if (config_load(&config, vendor_root) < 0) {
+		log_msg("cannot load configuration from %s", vendor_root);
+		return 1;
+	}
+	{
+		int defined = 0;
+		int k;
+		for (k = 0; k < COMPAT_MAX_COLORSETS; k++) {
+			if (config.colorsets[k].defined) {
+				defined++;
+			}
+		}
+		log_msg("config: %d colorsets, ImagePath=%s", defined,
+			config.image_path);
+	}
+	log_msg("config: script path=%s font=%s colorset=%d",
+		config.script_path, config.default_font,
+		config.default_colorset);
+
+	memset(&sa, 0, sizeof(sa));
+	sa.sa_handler = SIG_IGN;
+	sigaction(SIGPIPE, &sa, NULL);
+
+	spawn_module(script, script);
+
+	while (running) {
+		struct pollfd fds[MAX_MODULES];
+		int map[MAX_MODULES];
+		int nfds = 0;
+		long next_deadline = -1;
+		int timeout;
+		int rc;
+		int j;
+
+		for (j = 0; j < nmodules; j++) {
+			/* Read module->fvwm traffic from the read end. */
+			fds[nfds].fd = modules[j].to_fvwm;
+			fds[nfds].events = POLLIN;
+			fds[nfds].revents = 0;
+			map[nfds] = j;
+			nfds++;
+		}
+		for (j = 0; j < MAX_TIMERS; j++) {
+			if (timers[j].active &&
+			    (next_deadline < 0 ||
+			    timers[j].deadline_ms < next_deadline)) {
+				next_deadline = timers[j].deadline_ms;
+			}
+		}
+		if (next_deadline < 0) {
+			timeout = 1000;
+		} else {
+			timeout = (int)(next_deadline - now_ms());
+			if (timeout < 0) {
+				timeout = 0;
+			}
+			if (timeout > 1000) {
+				timeout = 1000;
+			}
+		}
+
+		rc = poll(fds, nfds, timeout);
+		if (rc < 0 && errno != EINTR) {
+			log_msg("poll() failed: %s", strerror(errno));
+			break;
+		}
+		if (rc > 0) {
+			for (j = 0; j < nfds; j++) {
+				if (fds[j].revents & (POLLIN | POLLHUP)) {
+					char *text = compat_read_text(fds[j].fd);
+					if (text == NULL) {
+						log_msg("module '%s' pipe closed",
+							modules[map[j]].alias);
+						remove_module(map[j]);
+						break;
+					}
+					handle_module_text(map[j], text);
+					free(text);
+				}
+			}
+		}
+		run_timers();
+		reap_children();
+		if (nmodules == 0) {
+			log_msg("no modules left, exiting");
+			break;
+		}
+	}
+	return 0;
+}

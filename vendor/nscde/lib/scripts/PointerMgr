@@ -1,0 +1,554 @@
+#
+# This file is a part of the NsCDE - Not so Common Desktop Environment
+# Author: Hegel3DReloaded
+# Licence: GPLv3
+#
+
+UseGettext {$NSCDE_ROOT/share/locale;NsCDE-PointerMgr}
+WindowLocaleTitle {Style Manager - Mouse}
+WindowSize 444 388
+Colorset 22
+Font xft::size=11
+
+Init
+Begin
+   # Defaults
+   Set $ClickOne = 0
+
+   Set $xsetfile = (GetOutput {echo $FVWM_USERDIR/Xset.conf} -1 1)
+   Set $XSETFILE = $xsetfile
+
+   # FVWM MenuStyle DoubleClick
+   Set $NSCDEFILE = (GetOutput {echo $FVWM_USERDIR/NsCDE.conf} -1 1)
+
+   # X Resources Integration
+   Set $XRDBFILE = (GetOutput {echo $FVWM_USERDIR/Xdefaults.mouse} -1 1)
+
+   # Qt/KDE Integration
+   Set $KDEFILE = (GetOutput {ls -1 "$HOME/.kde/share/config/kdeglobals" 2>/dev/null} -1 1)
+   If $KDEFILE == {} Then
+   Begin
+      Set $KDEFILE = (GetOutput {ls -1 "$HOME/.kde4/share/config/kdeglobals" 2>/dev/null} -1 1)
+   End
+   If $KDEFILE == {} Then
+   Begin
+      Set $KDEFILE = (GetOutput {ls -1 "$HOME/.config/kdeglobals" 2>/dev/null} -1 1)
+   End
+
+   # GTK2 Integration
+   Set $GTK2FILE = (GetOutput {echo $HOME/.gtkrc-2.0} -1 1)
+
+   # GTK3 Integration
+   Set $GTK3FILE = (GetOutput {echo $HOME/.config/gtk-3.0/settings.ini} -1 1)
+
+   # XSETTINGS Daemon Integration
+   Set $XSETTINGSFILE = (GetOutput {echo $FVWM_USERDIR/Xsettingsd.conf} -1 1)
+
+   Set $pos=0
+   Set $finish=1
+   While $finish == {1} Do
+   Begin
+      Set $pos = (Add $pos 1)
+      Set $tmp = (GetOutput {xset -q} $pos 1)
+      If $tmp == {Pointer} Then
+         Set $finish=0
+      If $pos=={50} Then
+         Set $finish=0
+   End
+   If $pos == {50} Then
+   Begin
+      Do {Exec sh -c "echo 'PointerSetup: incompatible xset'"}
+      Quit
+   End
+
+   Set $pos = (Add $pos 1)
+   Set $tmp = (GetOutput {xset -q} $pos 2)
+   Set $pos2 = 1
+   While (StrCopy $tmp $pos2 $pos2) <> {/} Do
+   Set $pos2 = (Add $pos2 1)
+   Set $pos2 = (Add $pos2 -1)
+
+   Set $dclickTimeOut = {egrep '^([[:space:]]+)?InfoStoreAdd[[:space:]]+menudclicktm' "} $NSCDEFILE {"}
+   Set $dclickTime = (GetOutput $dclickTimeOut 1 3)
+   If $dclickTime == {} Then
+   Begin
+      Set $dclickTime = 450
+      Set $AppendToNsCDEConfFile = 1
+   End
+   Else
+   Begin
+      Set $AppendToNsCDEConfFile = 0
+   End
+
+   ChangeValue 11 $dclickTime
+   ChangeValue 13 (Div (Mult (StrCopy $tmp 1 $pos2) 20) (StrCopy $tmp (Add $pos2 2) 256))
+   ChangeValue 15 (GetOutput {xset -q} $pos 4)
+
+   Set $DefFont = (GetOutput {$NSCDE_TOOLSDIR/getfont -v -t normal -s medium -Z 11.5} 1 -1)
+   Set $DefFontBtn = (GetOutput {$NSCDE_TOOLSDIR/getfont -v -t normal -s medium -Z 14} 1 -1)
+
+   ChangeFont 3 $DefFont
+   ChangeFont 6 $DefFontBtn
+   ChangeFont 7 $DefFont
+   ChangeFont 8 $DefFont
+   ChangeFont 9 $DefFont
+   ChangeFont 10 $DefFont
+   ChangeFont 11 $DefFont
+   ChangeFont 12 $DefFont
+   ChangeFont 13 $DefFont
+   ChangeFont 14 $DefFont
+   ChangeFont 15 $DefFont
+   ChangeFont 17 $DefFontBtn
+   ChangeFont 18 $DefFontBtn
+   ChangeFont 19 $DefFontBtn
+   ChangeFont 20 $DefFontBtn
+
+   # Key bindings
+   Key Escape A 20 1 {KeyClose}
+   Key Q C 20 1 {KeyClose}
+   Key Return M 17 1 {KeyApply}
+   Key Return C 18 1 {KeySave}
+   Key F1 A 19 1 {KeyHelp}
+   Key Help A 19 1 {KeyHelp}
+End
+
+Widget 1
+   Property
+   Size 154 128
+   Position 6 6
+   Type Rectangle
+   Main
+      Case message of
+      SingleClic :
+      Begin
+      End
+End
+
+Widget 2
+   Property
+   Size 0 0
+   Position 12 12
+   Type ItemDraw
+   Icon NsCDE/Mouse-Setup.xpm
+   Main
+      Case message of
+      SingleClic :
+      Begin
+         If $ClickOne == 0 Then
+         Begin
+            If $IconChanged == 1 Then
+            Begin
+               ChangeIcon 2 NsCDE/Mouse-Setup.xpm
+               Do {InfoStoreRemove double-click-interval}
+               Do {Deschedule 0x999a}
+               Set $IconChanged = 0
+            End
+            Else
+            Begin
+               # Add 2 milliseconds as a burden of internal processing
+               Do {InfoStoreAdd double-click-interval 1}
+               Do {Schedule } (Add (GetValue 11) 2) { 0x999a InfoStoreRemove double-click-interval}
+               Set $ClickOne = 1
+            End
+         End
+         Else
+         Begin
+            Do {Test (EnvMatch infostore.double-click-interval 1) SendToModule PointerMgr SendString 2 1 chicon}
+            Set $ClickOne = 0
+         End
+   End
+   1 :
+   Begin
+      If (LastString) == {chicon} Then
+      Begin
+         ChangeIcon 2 NsCDE/Mouse-Setup-Clicked.xpm
+         Set $IconChanged = 1
+      End
+   End
+End
+
+Widget 3
+   Property
+   Size 0 0
+   Position 12 112
+   Type ItemDraw
+   Flags NoReliefString NoFocus Left
+   LocaleTitle {Test Double-Click }
+   Font "xft:::pixelsize=15"
+End
+
+Widget 4
+   Property
+   Size 142 0
+   Position 144 112
+   Type ItemDraw
+   Flags NoReliefString Left NoFocus Hidden
+   LocaleTitle {First: }
+End
+
+Widget 5
+   Property
+   Size 142 0
+   Position 290 112
+   Type ItemDraw
+   Flags NoReliefString Left NoFocus Hidden
+   LocaleTitle {Second: }
+End
+
+Widget 6
+   Property
+   Size 90 0
+   Position 346 8
+   Flags NoReliefString
+   Type PushButton
+   LocaleTitle {Default}
+   Font "xft:::pixelsize=15"
+   Main
+      Case message of
+      SingleClic :
+      Begin
+         ChangeValue 8 1
+         ChangeValue 9 0
+         ChangeValue 11 450
+         ChangeValue 13 60
+         ChangeValue 15 8
+         Do {Exec xset m 60/20 8}
+         Do {Exec xmodmap -e "pointer = 1 2 3 4 5"}
+         Do {MenuStyle * DoubleClickTime 450}
+         Do {ClickTime 450}
+         WarpPointer 18
+      End
+End
+
+Widget 7
+   Property
+   Position 164 60
+   Size 110 0
+   Flags NoReliefString NoFocus Right
+   Type ItemDraw
+   LocaleTitle {Handedness:}
+   Font "xft:::pixelsize=15"
+   Main
+      Case message of
+      SingleClic :
+      Begin
+      End
+End
+
+Widget 8
+   Property
+   Position 286 62
+   Flags NoReliefString
+   Type RadioButton
+   LocaleTitle {Right}
+   Font "xft:::pixelsize=15"
+   Value 1
+   Main
+      Case message of
+      SingleClic :
+      Begin
+         ChangeValue 8 1
+         ChangeValue 9 0
+      End
+End
+
+Widget 9
+   Property
+   Position 370 62
+   Flags NoReliefString
+   Type RadioButton
+   LocaleTitle {Left}
+   Font "xft:::pixelsize=15"
+   Value 0
+   Main
+      Case message of
+      SingleClic :
+      Begin
+         ChangeValue 9 1
+         ChangeValue 8 0
+      End
+End
+
+Widget 10
+   Property
+   Position 6 162
+   Size 102 0
+   Flags NoReliefString NoFocus Right
+   Type ItemDraw
+   LocaleTitle {Double-Click}
+   Font "xft:::pixelsize=15"
+   Main
+      Case message of
+      SingleClic :
+      Begin
+      End
+End
+
+Widget 11
+   Property
+   Size 310 0
+   Position 120 144
+   Flags NoReliefString
+   MinValue 50
+   MaxValue 2500
+   Value 450
+   Type HScrollBar
+   Font "xft:::pixelsize=15"
+   Main
+      Case message of
+      SingleClic :
+      Begin
+         ChangeIcon 2 NsCDE/Mouse-Setup.xpm
+         Set $ClickOne = 0
+      End
+End
+
+Widget 12
+   Property
+   Position 6 224
+   Size 102 0
+   Flags NoReliefString NoFocus Right
+   Type ItemDraw
+   LocaleTitle {Acceleration}
+   Font "xft:::pixelsize=15"
+   Main
+      Case message of
+      SingleClic :
+      Begin
+      End
+End
+
+Widget 13
+   Property
+   Size 310 0
+   Position 120 204
+   Flags NoReliefString
+   MinValue 5
+   MaxValue 100
+   Type HScrollBar
+   Font "xft:::pixelsize=15"
+   Main
+      Case message of
+      SingleClic :
+      Begin
+      End
+End
+
+Widget 14
+   Property
+   Position 6 286
+   Size 102 1
+   Flags NoReliefString NoFocus Right
+   Type ItemDraw
+   LocaleTitle {Threshold}
+   Font "xft:::pixelsize=15"
+   Main
+      Case message of
+      SingleClic :
+      Begin
+      End
+End
+
+Widget 15
+   Property
+   Size 310 0
+   Position 120 264
+   MinValue 2
+   MaxValue 20
+   Flags NoReliefString
+   Type HScrollBar
+   Font "xft:::pixelsize=15"
+   Main
+      Case message of
+      SingleClic :
+      Begin
+      End
+End
+
+Widget 16
+   Property
+   Size 440 0
+   Position 2 334
+   Type Rectangle
+   Main
+      Case message of
+      SingleClic :
+      Begin
+      End
+End
+
+Widget 17
+   Property
+   Size 90 0
+   Position 12 348
+   Flags NoReliefString
+   Type PushButton
+   LocaleTitle {Apply}
+   Font "xft:::pixelsize=15"
+   Main
+      Case message of
+      SingleClic :
+      Begin
+         SendSignal 17 1
+      End
+      1 :
+      Begin
+         Do {Exec xset m } (GetValue 13) {/20 } (GetValue 15)
+
+         Do {MenuStyle * DoubleClickTime } (GetValue 11)
+         Do {ClickTime } (GetValue 11)
+
+         If (GetValue 8) == 1 Then
+         Begin
+            Do {Exec xmodmap -e "pointer = 1 2 3 4 5"}
+         End
+         Else
+         Begin
+            Do {Exec xmodmap -e "pointer = 3 2 1 4 5"}
+         End
+      End
+End
+
+Widget 18
+   Property
+   Size 90 0
+   Position 122 348
+   Flags NoReliefString
+   Type PushButton
+   LocaleTitle {Save}
+   Font "xft:::pixelsize=15"
+   Main
+      Case message of
+      SingleClic :
+      Begin
+         SendSignal 18 1
+      End
+      1 :
+      Begin
+         # Workaround for FvwmScript WriteToFile which truncates existing file if it
+         # doesn't find script's signature in it.
+         Set $CheckEntryCmd = {egrep -q '^#PointerMgr,[1-9]*' "} $XSETFILE {"; echo $?}
+         Set $CheckEntry = (GetOutput $CheckEntryCmd 1 -1)
+
+         If $CheckEntry <> 0 Then
+         Begin
+            Set $PrepareFileCmd = {(echo '#PointerMgr,00000'; echo '#end') >> "} $XSETFILE {"}
+            Set $PrepareFile = (GetOutput $PrepareFileCmd 1 -1)
+         End
+
+         Do {Exec xset m } (GetValue 13) {/20 } (GetValue 15)
+         WriteToFile $XSETFILE {xset m } (GetValue 13) {/20 } (GetValue 15)
+
+         # Menu Double Click Time in FVWM
+         Do {MenuStyle * DoubleClickTime } (GetValue 11)
+         Do {ClickTime } (GetValue 11)
+         If $AppendToNsCDEConfFile == 0 Then
+         Begin
+            Set $WriteNsCDECmd = {$NSCDE_TOOLSDIR/ised -c 's/\(^\([[:space:]]\+\)\?InfoStoreAdd[[:space:]]\+menudclicktm\([[:space:]]\+\)\?\)\(\([[:space:]]\+\)\?[[:digit:]]\+\([[:space:]]\+\)\?\)/\1} (GetValue 11) {/g' -f "} $NSCDEFILE {"}
+            Set $WriteNsCDE = (GetOutput $WriteNsCDECmd 1 -1)
+         End
+         If $AppendToNsCDEConfFile == 1 Then
+         Begin
+            Set $WriteNsCDECmd = {echo -ne "\n# Managed usually by PointerMgr\nInfoStoreAdd menudclicktm } (GetValue 11) {\n" >> "} $NSCDEFILE {"}
+            Set $WriteNsCDE = (GetOutput $WriteNsCDECmd 1 -1)
+         End
+
+         # Sync X Resources
+         Set $WriteXresourcesCmd = {(echo "! Warning: This file is managed and will be overwritten by PointerMgr when it is used."; echo "*.multiClickTime: } (GetValue 11) {"; echo "*multiClickTime: } (GetValue 11) {") > "} $XRDBFILE {"}
+         Set $WriteXresources = (GetOutput $WriteXresourcesCmd 1 -1)
+
+         # KDE Integration - only if kdeglobals is found
+         If $KDEFILE <> {} Then
+         Begin
+            Set $WriteKdeGlobalsCmd = {$NSCDE_TOOLSDIR/confset -t ini -c "} $KDEFILE {" -s KDE -k DoubleClickInterval -v } (GetValue 11)
+            Set $WriteKdeGlobals = (GetOutput $WriteKdeGlobalsCmd 1 -1)
+         End
+
+         # GTK3 Integration - only if settings.ini is found
+         If $GTK3FILE <> {} Then
+         Begin
+            Set $WriteGtk3SettingsCmd = {$NSCDE_TOOLSDIR/confset -t ini -c "} $GTK3FILE {" -s Settings -k gtk-double-click-time -v } (GetValue 11)
+            Set $WriteGtk3Settings = (GetOutput $WriteGtk3SettingsCmd 1 -1)
+         End
+
+         # GTK2 Integration - only if gtkrc-2.0 is found
+         If $GTK2FILE <> {} Then
+         Begin
+            Set $WriteGtk2SettingsCmd = {$NSCDE_TOOLSDIR/confset -t properties -c "} $GTK2FILE {" -k gtk-double-click-time -v } (GetValue 11)
+            Set $WriteGtk2Settings = (GetOutput $WriteGtk2SettingsCmd 1 -1)
+         End
+
+         # Xsettingsd Integration - only if $FVWM_USERDIR/Xsettingsd.conf is found
+         If $XSETTINGSFILE <> {} Then
+         Begin
+            Set $XsettingsParamExistanceCmd = {egrep -q '^([[:space:]]+)?Net\/DoubleClickTime[[:space:]]+[[:digit:]]+' "} $XSETTINGSFILE {"; echo $?}
+            Set $XsettingsParamExistance = (GetOutput $XsettingsParamExistanceCmd 1 1)
+            If $XsettingsParamExistance == 0 Then
+            Begin
+               Set $WriteXSettingsdCmd = {$NSCDE_TOOLSDIR/ised -c 's/\(^\([[:space:]]\+\)\?Net\/DoubleClickTime[[:space:]]\+\)\(\([[:space:]]\+\)\?[[:digit:]]\+\([[:space:]]\+\)\?\)/\1} (GetValue 11) {/g' -f "} $XSETTINGSFILE {"}
+            End
+            Else
+            Begin
+               Set $WriteXSettingsdCmd = {echo -ne "\n# Added by Mouse Style Manager\nNet/DoubleClickTime } (GetValue 11) {\n" >> "} $XSETTINGSFILE {"}
+            End
+            Set $WriteXSettingsd = (GetOutput $WriteXSettingsdCmd 1 -1)
+            Do {Schedule 500 f_Xsettingsd start}
+         End
+
+         If (GetValue 8) == 1 Then
+         Begin
+            Do {Exec xmodmap -e "pointer = 1 2 3 4 5"}
+            WriteToFile $XSETFILE {xmodmap -e "pointer = 1 2 3 4 5"}
+         End
+         Else
+         Begin
+            Do {Exec xmodmap -e "pointer = 3 2 1 4 5"}
+            WriteToFile $XSETFILE {xmodmap -e "pointer = 3 2 1 4 5"}
+         End
+
+         Do {Exec chmod +x "} $XSETFILE {"}
+
+         Quit
+      End
+End
+
+Widget 19
+   Property
+   Size 90 0
+   Position 232 348
+   Flags NoReliefString
+   Type PushButton
+   LocaleTitle {Help}
+   Font "xft:::pixelsize=15"
+   Main
+      Case message of
+      SingleClic :
+      Begin
+         SendSignal 19 1
+      End
+      1 :
+      Begin
+         Do {f_DisplayURL "$[gt.Mouse Style Manager]" html/NsCDE-PointerMgr.html}
+      End
+End
+
+Widget 20
+   Property
+   Size 90 0
+   Position 342 348
+   Flags NoReliefString
+   Type PushButton
+   LocaleTitle {Dismiss}
+   Font "xft:::pixelsize=15"
+   Main
+      Case message of
+      SingleClic :
+      Begin
+         SendSignal 20 1
+      End
+      1 :
+      Begin
+         Quit
+      End
+End
+

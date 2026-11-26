@@ -1,0 +1,133 @@
+##############################################
+# NsCDE - Not so Common Desktop Environment
+# Theme: Broica, Colors: 8
+##############################################
+
+#
+# This file is a part of the NsCDE - Not so Common Desktop Environment
+# Author: Hegel3DReloaded
+# Licence: GPLv3
+#
+
+UnsetEnv NSCDE_PALETTE
+SetEnv NSCDE_PALETTE Broica
+
+UnsetEnv NSCDE_PALETTE_NCOLORS
+SetEnv NSCDE_PALETTE_NCOLORS 8
+
+InfoStoreAdd fp_8color_variant 5
+
+# Bare default (should not be seen at all)
+Colorset 0 fg #ffffffffffff, bg #7d6b91bba259
+
+# Inactive windows and default widget fg/bg/sh/hi, regular menu, window borders
+Colorset 1 fg #ffffffffffff, bg #9900991b99fe, hi #d2aad2b6d31a, sh #4f864f94500a, fgsh #820c822382e4, Plain, NoShape
+
+# Active, focused windows, titlebar of WspLocPager, active window borders
+Colorset 2 fg #ffffffffffff, bg #ed00a8007000, hi #f7cbda02c1d5, sh #7f2e5a273c1a, fgsh #c9738ecc5f33, Plain, NoShape
+
+# Hilight menu (main menu selected), Subpanels of front panel selected, mousover baloons
+Colorset 4 fg #ffffffffffff, bg #820c822382e4, hi #d2aad2b6d31a, sh #4f864f94500a, fgsh #4f864f94500a, Plain, NoShape
+
+# Grayed / disabled menu
+Colorset 5 fg grey40, bg #9900991b99fe
+
+# Menu prelight for colorset 22 (Page Manager)
+Colorset 6 fg #ffffffffffff, bg #3e0c7c198df3, hi #ada7ce80d7f3, sh #248149035383, fgsh #248149035383, Plain, NoShape
+
+############################
+# NsCDE additional Colorsets
+############################
+
+# For FvwmScript: TextField and List widgets
+Colorset 20 fg #ffffffffffff, bg #68006f008200, hi #bac4bdf4c69b, sh #32dc36493f93, fgsh #58665e596e80, Plain, NoShape
+
+# 2nd windows color when Colors == 8
+Colorset 21 fg #ffffffffffff, bg #c600b2d2a87e, hi #e720dee6da78, sh #6b6160fb5b61, fgsh #a84c97ff8f37, Plain, NoShape
+
+# 2nd Color for transient windows when Colors == 8
+Colorset 22 fg #ffffffffffff, bg #49009200a700, hi #ada7ce80d7f3, sh #248149035383, fgsh #248149035383, Plain, NoShape
+
+# Front Panel variant of 21 - can be 5 or 8 variant - 5
+Colorset 23 fg #ffffffffffff, bg #c600b2d2a87e, hi #e720dee6da78, sh #6b6160fb5b61, fgsh #a84c97ff8f37, Plain, NoShape
+
+# Light gaps on the Front Panel menu and iconify buttons (topShadowColor from cs #1)
+Colorset 14 fg #d2aad2b6d31a, bg #d2aad2b6d31a, hi #d2aad2b6d31a, sh #d2aad2b6d31a, fgsh #d2aad2b6d31a, Plain, NoShape
+
+# Dark gaps on the Front Panel menu and iconify buttons (bottomShadowColor from cs #1)
+Colorset 15 fg #4f864f94500a, bg #4f864f94500a, hi #4f864f94500a, sh #4f864f94500a, fgsh #4f864f94500a, Plain, NoShape
+
+# Last Pressed Subpanel Launcher Button on the Front Panel
+# It is unknown why there must be a fg color here but
+# letters of the selected entry are green if this is not
+# the case.
+Colorset 16 Pixmap NsCDE/LastPressedXL.xpm, fg #ffffffffffff, fgsh #330033003300
+
+# Press inficator on subpanel launchers of the Front Panel
+Colorset 17 Pixmap NsCDE/LastPressedFPSubLnch.xpm, hi #d2aad2b6d31a, sh #4f864f94500a, fgsh #820c822382e4
+
+# Icon background pixmap inactive
+Colorset 18 Pixmap NsCDE/IconBgI.xpm
+
+# Icon background pixmap active
+Colorset 19 Pixmap NsCDE/IconBgA.xpm
+
+# Icon background pixmap inactive (Large)
+Colorset 54 Pixmap NsCDE/IconBgLI.xpm
+
+# Icon background pixmap active (Large)
+Colorset 55 Pixmap NsCDE/IconBgLA.xpm
+
+# Icon background pixmap inactive (Extra Large)
+Colorset 56 Pixmap NsCDE/IconBgXLI.xpm
+
+# Icon background pixmap active (Extra Large)
+Colorset 57 Pixmap NsCDE/IconBgXLA.xpm
+
+# FrontPanel Press Indicator Large
+Colorset 24 Pixmap NsCDE/SelectedL.xpm
+
+# FrontPanel Press Indicator Small
+Colorset 25 Pixmap NsCDE/SelectedS.xpm
+
+# FrontPanel Menus Press Indicator
+Colorset 26 Pixmap NsCDE/SelectedXL.xpm
+
+# FrontPanel Subpanel Launcher Press Indicator
+Colorset 27 Pixmap NsCDE/PressedFPL.xpm, hi #d2aad2b6d31a, sh #4f864f94500a, fgsh #820c822382e4
+
+# Pressed Button on Colorset 21 (Style Manager)
+Colorset 28 fg #000000000000, bg #a84c97ff8f37, hi #6b6160fb5b61, sh #e720dee6da78, fgsh #a84c97ff8f37, Plain, NoShape
+
+# Last Pressed Button on Front Panel
+Colorset 29 Pixmap NsCDE/LastPressedFPB.xpm
+
+# Last Pressed Small Button on Front Panel
+Colorset 30 Pixmap NsCDE/LastPressedFPS.xpm
+
+# Workspace Manager Buttons: Even - pressed/active, Odd - inactive
+# One, Five ...
+Colorset 40 fg #ffffffffffff, bg #89559808aa00, hi #cbb8d232da1c, sh #47444ee55838, fgsh #330033003300, Plain, NoShape
+Colorset 41 fg #ffffffffffff, bg #89559808aa00, hi #47444ee55838, sh #cbb8d232da1c, fgsh #330033003300, Plain, NoShape
+# Two, Six ...
+Colorset 42 fg #ffffffffffff, bg #c600b2d2a87e, hi #e720dee6da78, sh #6b6160fb5b61, fgsh #330033003300, Plain, NoShape
+Colorset 43 fg #ffffffffffff, bg #c600b2d2a87e, hi #6b6160fb5b61, sh #e720dee6da78, fgsh #330033003300, Plain, NoShape
+# Three, Seven ...
+Colorset 44 fg #ffffffffffff, bg #49009200a700, hi #ada7ce80d7f3, sh #248149035383, fgsh #330033003300, Plain, NoShape
+Colorset 45 fg #ffffffffffff, bg #49009200a700, hi #248149035383, sh #ada7ce80d7f3, fgsh #330033003300, Plain, NoShape
+# Four, Eight ...
+Colorset 46 fg #ffffffffffff, bg #b70087008d00, hi #dfd6cab1cd56, sh #5ef8460f492c, fgsh #330033003300, Plain, NoShape
+Colorset 47 fg #ffffffffffff, bg #b70087008d00, hi #5ef8460f492c, sh #dfd6cab1cd56, fgsh #330033003300, Plain, NoShape
+
+# Exception from Colorset 1: Panel SubMenus Font Shadow darker (fgsh == sel_color_3) when FP variant is 5
+Colorset 49 fg #ffffffffffff, bg #c600b2d2a87e, hi #e720dee6da78, sh #6b6160fb5b61, fgsh #330033003300, Plain, NoShape
+
+# Transparent handler (WSM, MonthDayApplet, CheckMailApplet ...)
+Colorset 52 fg #ffffffffffff, Transparent
+
+# For ItemDraw Widget of FvwmScript (used in WSM)
+Colorset 53 fg #000000000000, bg #000000000000, hi #000000000000, sh #000000000000
+
+# Colorset for test indicators
+Colorset 50 fg red, bg green, hi blue, sh yellow
+

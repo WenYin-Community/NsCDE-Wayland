@@ -1,0 +1,275 @@
+#
+# This file is a part of the NsCDE - Not so Common Desktop Environment
+# Author: Hegel3DReloaded
+# Licence: GPLv3
+#
+
+WindowTitle {FPCheckMailApplet}
+WindowSize 56 56
+Colorset 23
+
+Init
+Begin
+   Set $LetterStateUp = 0
+   Set $idx = 1
+
+   Set $MailCnt1 = 0
+   Set $MailCnt2 = 0
+   Set $MailCnt3 = 0
+   Set $MailCnt4 = 0
+   Set $MailCnt5 = 0
+   Set $MailCnt6 = 0
+   Set $MailCnt7 = 0
+   Set $MailCnt8 = 0
+   Set $MailCnt9 = 0
+
+   Key F1 A 2 1 {KeyHelp}
+   Key Help A 2 1 {KeyHelp}
+
+   Do {Colorset 58 fg #ffff00000000, Transparent}
+End
+
+Widget 1
+   Property
+   Position 0 4
+   Size 56 48
+   Type ItemDraw
+   Flags NoReliefString
+   Icon NsCDE/Mail.s.xpm
+   Main
+      Case message of
+      SingleClic :
+      Begin
+         SendSignal 1 1
+      End
+      1 :
+      Begin
+         If $LetterStateUp == 1 Then
+         Begin
+            ChangeIcon 1 NsCDE/Mail.s.xpm
+            Set $LetterStateUp = 0
+            ChangePosition 1 0 4
+            HideWidget 2
+            ChangeTitle 2 {...}
+            Set $MailCnt = 0
+            Set $MailCnt1 = 0
+            Set $MailCnt2 = 0
+            Set $MailCnt3 = 0
+            Set $MailCnt4 = 0
+            Set $MailCnt5 = 0
+            Set $MailCnt6 = 0
+            Set $MailCnt7 = 0
+            Set $MailCnt8 = 0
+            Set $MailCnt9 = 0
+         End
+
+         Do {f_CheckMail}
+         ChangeSize 1 56 56
+         ChangePosition 1 0 0
+         ChangeColorset 1 24
+         Do {f_UnclickScript 450 CheckMailApplet 1 3 unclick}
+      End
+      2 :
+      Begin
+         # Extract command and account name from string received
+         # from SendToModule
+         Set $CheckLetterUp = (StrCopy (LastString) 1 8)
+         Set $CheckLetterDown = (StrCopy (LastString) 1 10)
+         # If command from SendToModule is "LetterUp", extract
+         # account name from the rest of string into LetterUpAccInfo
+         # Check if command was LetterUp
+         If $CheckLetterUp == {LetterUp} Then
+         Begin
+            Set $AccountSlot = (StrCopy (LastString) 10 10)
+            Set $LetterUpAccInfo = (StrCopy (LastString) 12 14)
+            Set $LetterUpAccFontInfo = (StrCopy (LastString) 16 18)
+            Set $LetterUpAccColor = (StrCopy (LastString) 19 35)
+
+            If $AccountSlot <> {} Then
+            Begin
+               If $AccountSlot == 1 Then
+               Begin
+                  Set $MailCnt1 = (Add $MailCnt1 1)
+                  Set $MailCnt = $MailCnt1
+               End
+   
+               If $AccountSlot == 2 Then
+               Begin
+                  Set $MailCnt2 = (Add $MailCnt2 1)
+                  Set $MailCnt = $MailCnt2
+               End
+   
+               If $AccountSlot == 3 Then
+               Begin
+                  Set $MailCnt3 = (Add $MailCnt3 1)
+                  Set $MailCnt = $MailCnt3
+               End
+   
+               If $AccountSlot == 4 Then
+               Begin
+                  Set $MailCnt4 = (Add $MailCnt4 1)
+                  Set $MailCnt = $MailCnt4
+               End
+   
+               If $AccountSlot == 5 Then
+               Begin
+                  Set $MailCnt5 = (Add $MailCnt5 1)
+                  Set $MailCnt = $MailCnt5
+               End
+   
+               If $AccountSlot == 6 Then
+               Begin
+                  Set $MailCnt6 = (Add $MailCnt6 1)
+                  Set $MailCnt = $MailCnt6
+               End
+   
+               If $AccountSlot == 7 Then
+               Begin
+                  Set $MailCnt7 = (Add $MailCnt7 1)
+                  Set $MailCnt = $MailCnt7
+               End
+   
+               If $AccountSlot == 8 Then
+               Begin
+                  Set $MailCnt8 = (Add $MailCnt8 1)
+                  Set $MailCnt = $MailCnt8
+               End
+   
+               If $AccountSlot == 9 Then
+               Begin
+                  Set $MailCnt9 = (Add $MailCnt9 1)
+                  Set $MailCnt = $MailCnt9
+               End
+            End
+
+            If $LetterUpAccInfo <> {} Then
+            Begin
+               Set $AccMailCnt = $LetterUpAccInfo {: } $MailCnt
+            End
+            Else
+            Begin
+               Set $AccMailCnt = $MailCnt
+            End
+            If $LetterUpAccFontInfo <> {DEF} Then
+            Begin
+               Set $FontStyleStr = (StrCopy $LetterUpAccFontInfo 1 1)
+               If $FontStyleStr == {R} Then
+               Begin
+                  Set $FontStyle = {Regular}
+               End
+               If $FontStyleStr == {B} Then
+               Begin
+                  Set $FontStyle = {Bold}
+               End
+               If $FontStyleStr == {D} Then
+               Begin
+                  Set $FontStyle = {Demibold}
+               End
+               If $FontStyleStr == {I} Then
+               Begin
+                  Set $FontStyle = {Italic}
+               End
+               If $FontStyleStr == {O} Then
+               Begin
+                  Set $FontStyle = {Oblique}
+               End
+               Set $FontSize = (StrCopy $LetterUpAccFontInfo 2 3)
+               Set $FontToApply = {xft::} $FontStyle {:pixelsize=} $FontSize
+               ChangeFont 2 $FontToApply
+            End
+            If $LetterUpAccColor <> {} Then
+            Begin
+               Do {Colorset 58 fg } $LetterUpAccColor {, Transparent}
+            End
+            ChangeSize 1 56 48
+            ChangePosition 1 0 0
+            If $AccountSlot <> {} Then
+            Begin
+               ChangeTitle 2 $AccMailCnt
+            End
+            ShowWidget 2
+
+            # Change Icon to raised letter if current state is
+            # not raised icon already, change title of LetterUpAccInfo
+            # and show widget 2 which contains account name
+            If $LetterStateUp == 0 Then
+            Begin
+               ChangeIcon 1 NsCDE/NewMail.s.xpm
+               Set $LetterStateUp = 1
+               If $LetterUpAccInfo <> {} Then
+               Begin
+                  ChangeTitle 2 $AccMailCnt
+                  ShowWidget 2
+               End
+            End
+            Else
+            Begin
+               SendSignal 1 4
+               # If Letter icon is raised one already, then
+               # only change account name
+               If (GetTitle 2) <> $AccMailCnt Then
+               Begin
+                  If $AccMailCnt <> {} Then
+                  Begin
+                     ChangeTitle 2 $AccMailCnt
+                  End
+               End
+            End
+         End
+
+         # If command LetterDown has been received via SendToModule
+         # change icon to closed mailbox and hide widget with account
+         # name
+         If $CheckLetterDown == {LetterDown} Then
+         Begin
+             ChangeIcon 1 NsCDE/Mail.s.xpm
+             Set $LetterStateUp = 0
+             ChangeSize 1 56 48
+             ChangePosition 1 0 4
+             HideWidget 2
+         End
+      End
+      3 :
+      # Focus hilight stuff on the front panel
+      Begin
+         If (LastString) == {unclick} Then
+         Begin
+            ChangeColorset 1 23
+         End
+      End
+      4 :
+      Begin
+         # Temporary put Mail icon down for semi-animated view
+         ChangeIcon 1 NsCDE/Mail.s.xpm
+         # Put it up again after 1 second
+         Do {Schedule 1000 SendToModule CheckMailApplet SendString 1 5 NEWMAIL}
+      End
+      5 :
+      Begin
+         If (LastString) == {NEWMAIL} Then
+         Begin
+            ChangeIcon 1 NsCDE/NewMail.s.xpm
+         End
+      End
+End
+
+Widget 2
+   Property
+   Position 2 42
+   Size 0 0
+   Type ItemDraw
+   Flags NoReliefString Center Hidden
+   Colorset 58
+   Title {00000000}
+   Font "xft:::pixelsize=10"
+   Main
+      Case message of
+      SingleClic :
+      Begin
+      End
+      1 :
+      Begin
+         Do {f_DisplayURL "Check Mail Applet" html/NsCDE-CheckMailApplet.html}
+      End
+End
+
