@@ -36,10 +36,12 @@
   读取 `Colorset.fvwmconf` 并注入 NSCDE 环境；`actions.c` 解析
   FrontPanel.actions（24 按钮）与 Subpanels.actions（20 组），渲染
   图标按钮条、点击打开子面板并执行条目命令（Phase 4 P4-2）；
+  `sni.c` 提供 StatusNotifierWatcher+Host 托盘（P4-4）；
 - `compat/proto/`：fvwm3 模块协议库（字节级兼容，双向 framing 不同：
   模块→fvwm 为文本帧，fvwm→模块为数据包）；
 - `compat/tools/wsprobe.c`：ext-workspace-v1 C 客户端（事件桥首块代码）；
 - `compat/tools/wlwindow.c`：最小 xdg-shell 测试窗口（窗口列表验收用）；
+- `compat/tools/sniitem.c`：最小 StatusNotifierItem（托盘验收用）；
 - `compat/test/phase0.sh`：headless labwc 端到端验收。
 
 参考源码树：`/home/zemi/MyWork/fvwm3`（模块协议）、`/home/zemi/MyWork/labwc`
@@ -65,7 +67,7 @@
 ```sh
 make                                      # 模板替换 → build/
 make compat                               # 兼容层：meson + ninja
-make test-compat                          # 全量验收（28 项，headless labwc）
+make test-compat                          # 全量验收（29 项，headless labwc）
 make install DESTDIR=/tmp/nscde-stage     # 分阶段安装
 ```
 

@@ -38,6 +38,7 @@
 
 #include "actions.h"
 #include "fvwmscript-core.h"
+#include "sni.h"
 #include "wlr-layer-shell-unstable-v1-client-protocol.h"
 
 #define PANEL_HEIGHT 79
@@ -138,6 +139,12 @@ struct panel {
 		int entry;
 	} sub_rects[FP_MAX_ENTRIES];
 	int nsub_rects;
+
+	/* StatusNotifierItem tray */
+	struct sni_host *sni;
+	int sni_enabled;
+	int autoclick_tray;
+	long tray_item_seen;
 
 	/* headless interaction hook */
 	int autoclick_ms;
@@ -493,6 +500,43 @@ static void draw_buttons(struct panel *p, cairo_t *cr)
 	}
 }
 
+static void draw_tray(struct panel *p, cairo_t *cr)
+{
+	int n = sni_host_count(p->sni);
+	int i;
+
+	for (i = 0; i < n; i++) {
+		cairo_surface_t *icon = sni_host_icon(p->sni, i);
+		int box = 24;
+		int x = p->width - 8 - (i + 1) * 28;
+		int y = (PANEL_HEIGHT - box) / 2;
+		int iw = 0;
+		int ih = 0;
+
+		if (icon != NULL) {
+			sni_host_icon_size(p->sni, i, &iw, &ih);
+			if (iw <= 0 || ih <= 0) {
+				iw = box;
+				ih = box;
+			}
+			cairo_save(cr);
+			cairo_rectangle(cr, x, y, box, box);
+			cairo_clip(cr);
+			cairo_set_source_surface(cr, icon, x + (box - iw) / 2,
+				y + (box - ih) / 2);
+			cairo_paint(cr);
+			cairo_restore(cr);
+		} else {
+			cairo_set_source_rgb(cr, 0x66 / 255.0, 0x66 / 255.0,
+				0x66 / 255.0);
+			cairo_rectangle(cr, x + 2, y + 2, box - 4, box - 4);
+			cairo_fill(cr);
+			panel_text(cr, x + 2, y + 2, box - 4, box - 4,
+				"SNI", 0xffffff, 6.0);
+		}
+	}
+}
+
 static void draw_panel(struct panel *p)
 {
 	cairo_surface_t *image;
@@ -515,6 +559,9 @@ static void draw_panel(struct panel *p)
 	cairo_fill(cr);
 	if (p->fp_loaded) {
 		draw_buttons(p, cr);
+	}
+	if (p->sni != NULL) {
+		draw_tray(p, cr);
 	}
 	cairo_destroy(cr);
 	cairo_surface_flush(image);
@@ -545,6 +592,19 @@ static void commit_applet(struct applet_slot *slot)
 	wl_surface_attach(slot->surface, slot->buffer, 0, 0);
 	wl_surface_damage_buffer(slot->surface, 0, 0, slot->w, slot->h);
 	wl_surface_commit(slot->surface);
+}
+
+static void refresh_panel(struct panel *p)
+{
+	if (!p->configured || p->panel_buffer == NULL ||
+	    p->panel_surface == NULL) {
+		return;
+	}
+	draw_panel(p);
+	wl_surface_attach(p->panel_surface, p->panel_buffer, 0, 0);
+	wl_surface_damage_buffer(p->panel_surface, 0, 0, p->width,
+		p->height);
+	wl_surface_commit(p->panel_surface);
 }
 
 /* --- FrontPanel subpanels --------------------------------------------- */
@@ -797,7 +857,24 @@ static void handle_click(struct panel *p, struct wl_surface *surface,
 		}
 		return;
 	}
-	if (surface != p->panel_surface || !p->fp_loaded) {
+	if (surface != p->panel_surface) {
+		return;
+	}
+	if (p->sni != NULL) {
+		int n = sni_host_count(p->sni);
+
+		for (i = 0; i < n; i++) {
+			int tx = p->width - 8 - (i + 1) * 28;
+
+			if (x >= tx && x < tx + 28 &&
+			    y >= (PANEL_HEIGHT - 28) / 2 &&
+			    y < (PANEL_HEIGHT + 28) / 2) {
+				sni_host_activate(p->sni, i);
+				return;
+			}
+		}
+	}
+	if (!p->fp_loaded) {
 		return;
 	}
 	for (i = 0; i < p->fp.nbuttons; i++) {
@@ -1007,6 +1084,7 @@ static const char *base_name(const char *path)
 int main(int argc, char **argv)
 {
 	struct panel p;
+	int sni_enabled = 0;
 	const char *vendor = NULL;
 	const char *frontpanel_path = NULL;
 	const char *subpanels_path = NULL;
@@ -1063,6 +1141,8 @@ int main(int argc, char **argv)
 		} else if (strcmp(argv[i], "--subpanels") == 0 &&
 		    i + 1 < argc) {
 			subpanels_path = argv[++i];
+		} else if (strcmp(argv[i], "--sni") == 0) {
+			sni_enabled = 1;
 		}
 	}
 	{
@@ -1073,6 +1153,13 @@ int main(int argc, char **argv)
 
 		if (exit_ms != NULL) {
 			p.autoexit_ms = atoi(exit_ms);
+		}
+		{
+			const char *ac_tray = getenv(
+				"NSCDE_PANEL_AUTOCLICK_TRAY");
+
+			p.autoclick_tray = ac_tray != NULL ? atoi(ac_tray) :
+				-1;
 		}
 		p.autoclick_ms = ac_ms != NULL ? atoi(ac_ms) : 900;
 		p.autoclick_btn = ac_btn != NULL ? atoi(ac_btn) : -1;
@@ -1086,6 +1173,15 @@ int main(int argc, char **argv)
 	}
 	set_nscde_environment(vendor);
 	load_theme(&p, vendor);
+
+	p.sni_enabled = sni_enabled;
+	if (sni_enabled) {
+		if (sni_host_init(&p.sni, NULL, NULL) == 0) {
+			log_msg("sni: tray host ready");
+		} else {
+			log_msg("sni: tray host unavailable");
+		}
+	}
 
 	if (frontpanel_path != NULL) {
 		char sub_default[4096];
@@ -1240,6 +1336,23 @@ int main(int argc, char **argv)
 			}
 		}
 		now = now_ms();
+		if (p.sni != NULL) {
+			sni_host_iterate(p.sni);
+			if (sni_host_take_dirty(p.sni)) {
+				refresh_panel(&p);
+			}
+		}
+		if (p.sni != NULL && p.autoclick_tray >= 0 &&
+		    sni_host_count(p.sni) > p.autoclick_tray) {
+			if (p.tray_item_seen == 0) {
+				p.tray_item_seen = now;
+			} else if (now - p.tray_item_seen >= 400) {
+				log_msg("sni: autoclick tray %d",
+					p.autoclick_tray);
+				sni_host_activate(p.sni, p.autoclick_tray);
+				p.autoclick_tray = -1;
+			}
+		}
 		if (p.fp_loaded && !p.autoclick_done &&
 		    p.autoclick_btn > 0 &&
 		    now - p.started_ms >= p.autoclick_ms) {
@@ -1283,6 +1396,9 @@ int main(int argc, char **argv)
 
 	for (i = 0; i < p.napplets; i++) {
 		fvwm_applet_free(p.applets[i].core);
+	}
+	if (p.sni != NULL) {
+		sni_host_destroy(p.sni);
 	}
 	if (p.layer_surface != NULL) {
 		zwlr_layer_surface_v1_destroy(p.layer_surface);

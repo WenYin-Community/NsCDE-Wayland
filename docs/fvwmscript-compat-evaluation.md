@@ -796,3 +796,19 @@ labwc 源码并做 Phase 0 复测，**根因已定位：旧 `rc.xml.in` 把 `<de
   `compat/test/p4-3-toplevel.sh`：模块窗口 → `1 window(s)`；wlwindow
   出现 → `2 window(s)` 且模块收到两窗口列表；退出后回落 `1 window(s)`、
   模块退出后 `0 window(s)`。`make test-compat` 扩至 **28 项全绿**。
+- ✅ **P4-4（2026-11-26）**：**SNI 托盘（StatusNotifierWatcher+Host）**。
+  新增 `compat/panel/sni.c`：GDBus 在 session bus 上 own
+  `org.kde.StatusNotifierWatcher`，导出 RegisterStatusNotifierItem/Host、
+  RegisteredStatusNotifierItems/IsStatusNotifierHostRegistered/
+  ProtocolVersion 与注册信号，并自注册为 host；为每个 item 建立 proxy
+  读取 Title/IconPixmap（`a(iiay)`，ARGB 大端→cairo 预乘）并监听属性
+  变化。**关键坑**：item proxy 必须在主循环创建——在 watcher 方法内同步
+  GetAll 会与被注册 item 的同步 Register 调用互锁（已验证超时）。paneld
+  `--sni` 在面板右缘渲染 24px 托盘图标（16×16 图标居中），点击调用
+  item.Activate，dirty 时重绘面板；测试钩子
+  `NSCDE_PANEL_AUTOCLICK_TRAY`。新增 `compat/tools/sniitem.c` 测试 item。
+  验收 `compat/test/p4-4-sni.sh`（`dbus-run-session` 私有总线）：
+  watcher/host 就绪、item 注册（16x16 图标）、自动点击 Activate 写入
+  marker、截图托盘红色像素 256。`make test-compat` 扩至 **29 项全绿**。
+  已记录限制：检测到外部 watcher 时仅打日志降级（会话内由我们 own
+  name）。

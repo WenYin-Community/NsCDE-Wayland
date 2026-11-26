@@ -8,12 +8,13 @@ layer_shell_gen = [
 ]
 
 executable('nscde-paneld',
-  ['paneld.c', 'actions.c'] + layer_shell_gen,
+  ['paneld.c', 'actions.c', 'sni.c'] + layer_shell_gen,
   dependencies : [
     wayland_dep,
     dependency('cairo'),
     dependency('pangocairo'),
     dependency('gobject-2.0'),
+    dependency('gio-2.0'),
     compat_parser_dep,
     fvwmscript_core_dep,
   ],

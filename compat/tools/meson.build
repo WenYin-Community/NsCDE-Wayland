@@ -17,3 +17,8 @@ executable('wlwindow',
   ['wlwindow.c'] + wlwindow_gen,
   dependencies : [wayland_dep],
   install : false)
+
+executable('sniitem',
+  ['sniitem.c'],
+  dependencies : [dependency('gio-2.0')],
+  install : false)
