@@ -124,6 +124,7 @@ struct widget {
 	int no_relief_string;
 	int no_focus;
 	int hidden;
+	int colorset; /* -1 = inherit window colorset */
 	struct event_case cases[MAX_CASES];
 	int ncases;
 };
@@ -443,6 +444,8 @@ static void parse_widget_flags(struct widget *w, char *args)
 			w->no_relief_string = 1;
 		} else if (strcasecmp(token, "NoFocus") == 0) {
 			w->no_focus = 1;
+		} else if (strcasecmp(token, "Hidden") == 0) {
+			w->hidden = 1;
 		} else if (strcasecmp(token, "Left") == 0) {
 			w->align = ALIGN_LEFT;
 		} else if (strcasecmp(token, "Center") == 0) {
@@ -527,6 +530,10 @@ static void parse_script(const char *path, struct script *sc)
 			    isspace((unsigned char)p[11])) {
 				copy_value(p + 11, sc->title,
 					sizeof(sc->title));
+			} else if (strncasecmp(p, "WindowLocaleTitle", 17) == 0 &&
+			    isspace((unsigned char)p[17])) {
+				copy_value(p + 17, sc->title,
+					sizeof(sc->title));
 			} else if (strncasecmp(p, "WindowSize", 10) == 0) {
 				sscanf(p + 10, "%d %d", &sc->width,
 					&sc->height);
@@ -553,6 +560,7 @@ static void parse_script(const char *path, struct script *sc)
 					w->w = sc->width - 16;
 					w->h = sc->height - 16;
 					w->align = ALIGN_CENTER;
+					w->colorset = -1;
 				} else {
 					widget_index = -1;
 				}
@@ -617,6 +625,13 @@ static void parse_script(const char *path, struct script *sc)
 			} else if (strncasecmp(p, "Font", 4) == 0) {
 				copy_value(p + 4, w->font,
 					sizeof(w->font));
+			} else if (strncasecmp(p, "Colorset", 8) == 0 &&
+			    isspace((unsigned char)p[8])) {
+				int value;
+
+				if (sscanf(p + 8, "%d", &value) == 1) {
+					w->colorset = value;
+				}
 			} else if (strncasecmp(p, "Flags", 5) == 0) {
 				parse_widget_flags(w, trim(p + 5));
 			} else {
@@ -754,10 +769,11 @@ static void dump_parse(const struct script *sc)
 
 		log_msg("dump: widget %d type=%s pos=%d,%d size=%dx%d "
 			"title='%s' locale='%s' icon='%s' align=%d "
-			"norelief=%d nofocus=%d cases=%d",
+			"norelief=%d nofocus=%d cases=%d colorset=%d",
 			w->id, widget_type_name(w->type), w->x, w->y, w->w,
 			w->h, w->title, w->locale_title, w->icon, w->align,
-			w->no_relief_string, w->no_focus, w->ncases);
+			w->no_relief_string, w->no_focus, w->ncases,
+			w->colorset);
 		for (j = 0; j < w->ncases; j++) {
 			const struct event_case *c = &w->cases[j];
 			int k;
@@ -1323,7 +1339,8 @@ static void apply_widget_autosize(struct state *s)
 		struct widget *w = &sc->widgets[i];
 		const char *font = w->font[0] != '\0' ?
 			w->font : s->default_font;
-		const char *title = w->title;
+		const char *title = w->locale_title[0] != '\0' ?
+			w->locale_title : w->title;
 		int font_h;
 		int icon_w = 0;
 		int icon_h = 0;
@@ -1427,6 +1444,15 @@ static void draw_text(cairo_t *cr, int x, int y, int w, int h,
 	g_object_unref(layout);
 }
 
+static struct colorset *widget_colorset(struct state *s, struct widget *w)
+{
+	if (w->colorset >= 0 && w->colorset < 256 &&
+	    s->colorsets[w->colorset].defined) {
+		return &s->colorsets[w->colorset];
+	}
+	return active_colorset(s);
+}
+
 static void draw_widget_icon(cairo_t *cr, struct state *s,
 	struct widget *w, struct colorset *cs, int pressed)
 {
@@ -1480,16 +1506,17 @@ static void draw_widget_icon(cairo_t *cr, struct state *s,
 
 static void draw_frame(struct state *s, cairo_t *cr)
 {
-	struct colorset *cs = active_colorset(s);
+	struct colorset *window_cs = active_colorset(s);
 	struct script *sc = &s->script;
 	int i;
 
-	set_color(cr, cs->bg);
+	set_color(cr, window_cs->bg);
 	cairo_rectangle(cr, 0, 0, s->width, s->height);
 	cairo_fill(cr);
 
 	for (i = 0; i < sc->nwidgets; i++) {
 		struct widget *w = &sc->widgets[i];
+		struct colorset *cs = widget_colorset(s, w);
 		int pressed = (sc->pressed_widget == w->id);
 
 		if (w->hidden) {
@@ -2514,9 +2541,9 @@ static void dump_after_init(const struct script *sc)
 		const struct widget *w = &sc->widgets[i];
 
 		log_msg("dump: after-init widget %d hidden=%d title='%s' "
-			"pos=%d,%d size=%dx%d font='%s'",
+			"pos=%d,%d size=%dx%d font='%s' colorset=%d",
 			w->id, w->hidden, w->title, w->x, w->y, w->w, w->h,
-			w->font);
+			w->font, w->colorset);
 	}
 	for (i = 0; i < sc->nvars; i++) {
 		log_msg("dump: after-init var $%s='%s'", sc->vars[i].name,

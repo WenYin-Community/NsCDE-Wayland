@@ -163,3 +163,35 @@ compatd --script vendor/nscde/lib/scripts/InputForm \
 
 达成后 Phase 1 尚余 ExecDialog，随后进入 Phase 2（真正移植 script.y 解析器
 与全控件）。
+
+## 7. P1-10 实施结果（2026-11-26，已完成 ✅）
+
+**实现**：
+
+- **WindowLocaleTitle**：头部解析直接写入窗口标题（fvwm3 `script.y:417`
+  语义为 `titlewin = FGettext(...)`）；
+- **Hidden 标志**：`Flags` 解析支持 `Hidden` → `hidden=1`，渲染跳过；
+- **每控件 Colorset**：`Widget` 属性段解析 `Colorset N`，渲染按控件取色
+  （`widget_colorset()`：控件 colorset → 窗口 colorset 兜底）；
+- **LocaleTitle 参与自动增高**：`apply_widget_autosize()` 使用
+  locale-effective 标题（fvwm3 解析期 LocaleTitle 覆盖 title，
+  `script.y:541`）；
+- dump 增加 `colorset=` 字段便于验收。
+
+**实测证据**（InputForm，args `Prompt Seed`，无 WindowTitle 参数）：
+
+```
+dump: title='User Input Required'            ← WindowLocaleTitle
+after-init widget 1 hidden=0 title='Prompt' pos=72,6 size=182x25
+                                             ← 原 1x1，按提示文本增高
+after-init widget 2 hidden=0 ... colorset=20 ← 每控件 Colorset
+after-init widget 10 hidden=1 ...            ← Hidden 生效
+```
+
+- 截图确认：XXX 覆盖消失，提示行、Question 图标、OK/Dismiss、分隔线正常；
+- 七项验收全绿（新增 `p1-10-attrs.sh`）：`phase 0`、`p1-1`、`p1-2`、
+  `p1-6`、`p1-8`、`p1-9`、`p1-10`。
+
+**更新后的剩余**：P1-11（TextField 控件 + ChangeValue + GetTitle/GetValue）、
+P1-12/P1-13（Schedule 真正执行、alias/M_STRING 入站、ChangeColorset）、
+P1-14（SendToScript，Phase 3 前置），以及 ExecDialog。

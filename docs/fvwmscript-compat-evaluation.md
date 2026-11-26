@@ -586,4 +586,9 @@ labwc 源码并做 Phase 0 复测，**根因已定位：旧 `rc.xml.in` 把 `<de
   Hidden 标志、每控件 Colorset、LocaleTitle 参与自动增高、Schedule 真正
   执行、SendToModule alias/M_STRING 入站解析、SendToScript 后置）。实测
   发现 compatd 定时器仅记录不执行、Widget 10 Hidden 未识别导致视觉覆盖。
-  下一步：P1-10..P1-13 实施后达成 InputForm 验收，再评估 ExecDialog。
+- ✅ **P1-10（2026-11-26）**：InputForm 属性补齐——WindowLocaleTitle
+  写入窗口标题、Hidden 标志生效、每控件 Colorset、LocaleTitle 参与自动
+  增高；Widget 10 不再覆盖界面、Widget 1 由 1x1 → 182x25、Widget 2
+  colorset=20；新增 `p1-10-attrs.sh`，`make test-compat` 七项全绿。
+  剩余：P1-11（TextField/ChangeValue/GetTitle·GetValue）、P1-12/P1-13
+  （Schedule/alias/M_STRING/ChangeColorset）、ExecDialog。

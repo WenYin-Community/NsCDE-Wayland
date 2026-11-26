@@ -92,3 +92,4 @@ test-compat: compat
 	compat/test/p1-6-autoheight.sh
 	compat/test/p1-8-icon.sh
 	compat/test/p1-9-events.sh
+	compat/test/p1-10-attrs.sh
