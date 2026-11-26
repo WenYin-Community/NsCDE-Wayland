@@ -1,0 +1,42 @@
+#
+# P3-6 PopupMenu popup interaction test.
+#
+WindowTitle {Popup Test}
+WindowSize 260 140
+Colorset 22
+
+Init
+Begin
+   Set $sel = -1
+End
+
+Widget 1
+   Property
+   Position 0 0
+   Size 260 140
+   Type Rectangle
+End
+
+Widget 2
+   Property
+   Position 10 10
+   Size 240 20
+   Type ItemDraw
+   Flags NoReliefString Left
+   Title {Pick:}
+End
+
+Widget 3
+   Property
+   Position 20 40
+   Size 200 30
+   Type PopupMenu
+   Title {Alpha|Beta|Gamma}
+   Value 0
+   Main
+      Case message of
+      SingleClic :
+      Begin
+         ChangeTitle 2 (GetValue 3)
+      End
+End

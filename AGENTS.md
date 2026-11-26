@@ -26,7 +26,8 @@
   `script.y` 生成解析器与全部控件，默认走 Bloc/Instr 桥接
   （`NSCDE_WL_PARSER=hand` 可回退）；已实现 Init 与 PeriodicTasks
   （每秒，fvwm3 语义）、LaunchScript/SendToScript/ReceivFromScript
-  脚本间 IPC（经 compatd 路由）与 gettext catalog（UseGettext）；
+  脚本间 IPC（经 compatd 路由）、gettext catalog（UseGettext）与
+  PopupMenu xdg_popup 交互；
 - `compat/panel/`：`nscde-paneld`，FrontPanel 宿主——wlr-layer-shell
   底板（79px exclusive zone）+ 同客户端 `wl_subsurface` 嵌入；链接共享
   运行时，可加载多个真实 applet（MonthDayApplet/FpLite/WSM 已验证），
@@ -59,7 +60,7 @@
 ```sh
 make                                      # 模板替换 → build/
 make compat                               # 兼容层：meson + ninja
-make test-compat                          # 全量验收（24 项，headless labwc）
+make test-compat                          # 全量验收（25 项，headless labwc）
 make install DESTDIR=/tmp/nscde-stage     # 分阶段安装
 ```
 

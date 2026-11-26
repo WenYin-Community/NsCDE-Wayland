@@ -108,3 +108,4 @@ test-compat: compat
 	compat/test/p3-3-loopwhile.sh
 	compat/test/p3-4-ipc.sh
 	compat/test/p3-5-gettext.sh
+	compat/test/p3-6-popupmenu.sh

@@ -743,3 +743,17 @@ labwc 源码并做 Phase 0 复测，**根因已定位：旧 `rc.xml.in` 把 `<de
   `compat/test/p3-5-gettext.sh`：用 `msgfmt` 编译 vendored
   `NsCDE-BackdropMgr.zh_CN.po`，生成/手写两路解析器均得到
   `样式管理器 - 背景`。`make test-compat` 扩至 **24 项全绿**。
+- ✅ **P3-6（2026-11-26）**：**PopupMenu 弹出交互**。新增 `xdg_popup`
+  实现：positioner 以控件下沿为 anchor（bottom-left/gravity
+  bottom-right，SLIDE_X/SLIDE_Y/FLIP_Y）、真实点击时用 pointer serial
+  `xdg_popup_grab`、popup 的 `xdg_surface.configure` 后 ack+attach
+  buffer、`popup_done` 关闭；独立 shm 缓冲按控件 colorset 渲染选项
+  列表（边框 + 当前 `value` 高亮行），pointer enter/motion 更新 hover，
+  点击行写回 `value`、关闭并派发 SingleClic，点击外部仅关闭。测试钩子
+  `NSCDE_POC_AUTOPOPUP`/`_ID`/`_ROW` 在 headless 下无 grab 打开并在
+  400 ms 后选择。验收 `compat/test/p3-6-popupmenu.sh`：日志
+  `opened widget 3 below 20,70 size 200x73` → `configured 200x73` →
+  `selected row 1` → `ChangeTitle 2 = '1'`，截图 popup 高亮行
+  4427 px。**已知限制**：paneld 中的 applet 无法用 xdg_popup（layer
+  surface 不是 xdg_surface），applet 内 PopupMenu 需后续做内联列表。
+  `make test-compat` 扩至 **25 项全绿**。

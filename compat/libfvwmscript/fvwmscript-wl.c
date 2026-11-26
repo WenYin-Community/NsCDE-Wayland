@@ -207,6 +207,26 @@ struct state {
 	double pointer_x;
 	double pointer_y;
 	int focused_widget; /* widget id, -1 = none */
+	struct wl_surface *pointer_surface;
+	uint32_t last_serial;
+
+	/* popup menu (xdg_popup) */
+	struct wl_surface *popup_surface;
+	struct xdg_surface *popup_xdg_surface;
+	struct xdg_popup *popup;
+	struct wl_buffer *popup_buffer;
+	void *popup_pixels;
+	size_t popup_size;
+	int popup_open;
+	int popup_configured;
+	int popup_widget_id;
+	int popup_w;
+	int popup_h;
+	int popup_hover;
+	int popup_autopick_row;
+	int autopopup_id;
+	int autopopup_row;
+	long popup_opened_ms;
 
 	/* icon cache */
 	struct icon_entry icons[MAX_ICON_CACHE];
@@ -2128,6 +2148,294 @@ static void exec_lines_block(struct state *s, char **lines, int nlines,
 
 static void dispatch_signal(struct state *s, struct widget *w, int signal);
 
+/* --- popup menu (xdg_popup) ------------------------------------------- */
+
+static void popup_close(struct state *s)
+{
+	if (s->popup != NULL) {
+		xdg_popup_destroy(s->popup);
+		s->popup = NULL;
+	}
+	if (s->popup_xdg_surface != NULL) {
+		xdg_surface_destroy(s->popup_xdg_surface);
+		s->popup_xdg_surface = NULL;
+	}
+	if (s->popup_surface != NULL) {
+		wl_surface_destroy(s->popup_surface);
+		s->popup_surface = NULL;
+	}
+	if (s->popup_buffer != NULL) {
+		wl_buffer_destroy(s->popup_buffer);
+		s->popup_buffer = NULL;
+	}
+	if (s->popup_pixels != NULL) {
+		munmap(s->popup_pixels, s->popup_size);
+		s->popup_pixels = NULL;
+	}
+	s->popup_open = 0;
+	s->popup_configured = 0;
+	s->popup_hover = -1;
+	s->pointer_surface = NULL;
+}
+
+static void popup_render(struct state *s)
+{
+	struct widget *w = widget_by_id(s, s->popup_widget_id);
+	struct colorset *cs;
+	cairo_surface_t *image;
+	cairo_t *cr;
+	const char *font;
+	int font_h;
+	int n;
+	int i;
+	int stride;
+
+	if (!s->popup_open || w == NULL || s->popup_pixels == NULL) {
+		return;
+	}
+	cs = widget_colorset(s, w);
+	font = w->font[0] != '\0' ? w->font : s->default_font;
+	font_h = font_pixel_height(font);
+	if (font_h < 10) {
+		font_h = 10;
+	}
+	n = count_options(w->title);
+	stride = s->popup_w * 4;
+	image = cairo_image_surface_create_for_data(s->popup_pixels,
+		CAIRO_FORMAT_ARGB32, s->popup_w, s->popup_h, stride);
+	cr = cairo_create(image);
+	set_color(cr, cs->bg);
+	cairo_rectangle(cr, 0, 0, s->popup_w, s->popup_h);
+	cairo_fill(cr);
+	set_color(cr, cs->shadow);
+	cairo_rectangle(cr, 0, 0, s->popup_w, 1);
+	cairo_fill(cr);
+	cairo_rectangle(cr, 0, 0, 1, s->popup_h);
+	cairo_fill(cr);
+	set_color(cr, cs->hilite);
+	cairo_rectangle(cr, 0, s->popup_h - 1, s->popup_w, 1);
+	cairo_fill(cr);
+	cairo_rectangle(cr, s->popup_w - 1, 0, 1, s->popup_h);
+	cairo_fill(cr);
+	for (i = 0; i < n; i++) {
+		char text[512];
+		int ty = 2 + i * font_h;
+
+		if (ty + font_h > s->popup_h - 2) {
+			break;
+		}
+		option_text(w->title, i, text, sizeof(text));
+		if (i == s->popup_hover) {
+			set_color(cr, cs->hilite);
+			cairo_rectangle(cr, 2, ty, s->popup_w - 4, font_h);
+			cairo_fill(cr);
+		}
+		draw_text(cr, 6, ty, s->popup_w - 12, font_h, text,
+			ALIGN_LEFT, i == s->popup_hover ? cs->bg : cs->fg,
+			font);
+	}
+	cairo_destroy(cr);
+	cairo_surface_flush(image);
+	cairo_surface_destroy(image);
+}
+
+static void popup_attach(struct state *s)
+{
+	if (!s->popup_open || s->popup_buffer == NULL ||
+	    s->popup_surface == NULL) {
+		return;
+	}
+	wl_surface_attach(s->popup_surface, s->popup_buffer, 0, 0);
+	wl_surface_damage_buffer(s->popup_surface, 0, 0, s->popup_w,
+		s->popup_h);
+	wl_surface_commit(s->popup_surface);
+}
+
+static void popup_surface_configure(void *data,
+	struct xdg_surface *surface, uint32_t serial)
+{
+	struct state *s = data;
+
+	xdg_surface_ack_configure(surface, serial);
+	s->popup_configured = 1;
+	popup_render(s);
+	popup_attach(s);
+	log_msg("popup: configured %dx%d", s->popup_w, s->popup_h);
+}
+
+static const struct xdg_surface_listener popup_surface_listener = {
+	.configure = popup_surface_configure,
+};
+
+static void popup_configure(void *data, struct xdg_popup *popup,
+	int32_t x, int32_t y, int32_t width, int32_t height)
+{
+	struct state *s = data;
+
+	(void)popup;
+	(void)width;
+	(void)height;
+	log_msg("popup: geometry %d,%d", x, y);
+}
+
+static void popup_done(void *data, struct xdg_popup *popup)
+{
+	struct state *s = data;
+
+	(void)popup;
+	if (s->popup_open) {
+		log_msg("popup: done");
+	}
+	popup_close(s);
+}
+
+static const struct xdg_popup_listener popup_listener = {
+	.configure = popup_configure,
+	.popup_done = popup_done,
+};
+
+static int popup_make_buffer(struct state *s)
+{
+	int stride = s->popup_w * 4;
+	size_t size = (size_t)stride * s->popup_h;
+	int fd;
+	struct wl_shm_pool *pool;
+
+	fd = create_shm_file(size);
+	if (fd < 0) {
+		return -1;
+	}
+	s->popup_pixels = mmap(NULL, size, PROT_READ | PROT_WRITE,
+		MAP_SHARED, fd, 0);
+	if (s->popup_pixels == MAP_FAILED) {
+		s->popup_pixels = NULL;
+		close(fd);
+		return -1;
+	}
+	s->popup_size = size;
+	pool = wl_shm_create_pool(s->shm, fd, (int32_t)size);
+	s->popup_buffer = wl_shm_pool_create_buffer(pool, 0, s->popup_w,
+		s->popup_h, stride, WL_SHM_FORMAT_ARGB8888);
+	wl_shm_pool_destroy(pool);
+	close(fd);
+	return s->popup_buffer != NULL ? 0 : -1;
+}
+
+static void popup_open(struct state *s, struct widget *w, uint32_t serial)
+{
+	struct xdg_positioner *positioner;
+	const char *font;
+	int font_h;
+	int n;
+
+	if (w == NULL || s->wm_base == NULL || s->compositor == NULL ||
+	    s->shm == NULL || s->xdg_surface == NULL) {
+		return;
+	}
+	popup_close(s);
+	font = w->font[0] != '\0' ? w->font : s->default_font;
+	font_h = font_pixel_height(font);
+	if (font_h < 10) {
+		font_h = 10;
+	}
+	n = count_options(w->title);
+	if (n <= 0) {
+		log_msg("popup: widget %d has no options", w->id);
+		return;
+	}
+	s->popup_widget_id = w->id;
+	s->popup_w = w->w > 24 ? w->w : 24;
+	s->popup_h = n * font_h + 4;
+	s->popup_hover = (w->value >= 0 && w->value < n) ? w->value : 0;
+	s->popup_surface = wl_compositor_create_surface(s->compositor);
+	s->popup_xdg_surface = xdg_wm_base_get_xdg_surface(s->wm_base,
+		s->popup_surface);
+	xdg_surface_add_listener(s->popup_xdg_surface,
+		&popup_surface_listener, s);
+	positioner = xdg_wm_base_create_positioner(s->wm_base);
+	xdg_positioner_set_size(positioner, s->popup_w, s->popup_h);
+	xdg_positioner_set_anchor_rect(positioner, w->x, w->y + w->h,
+		w->w, 1);
+	xdg_positioner_set_anchor(positioner,
+		XDG_POSITIONER_ANCHOR_BOTTOM_LEFT);
+	xdg_positioner_set_gravity(positioner,
+		XDG_POSITIONER_GRAVITY_BOTTOM_RIGHT);
+	xdg_positioner_set_constraint_adjustment(positioner,
+		XDG_POSITIONER_CONSTRAINT_ADJUSTMENT_SLIDE_X |
+		XDG_POSITIONER_CONSTRAINT_ADJUSTMENT_SLIDE_Y |
+		XDG_POSITIONER_CONSTRAINT_ADJUSTMENT_FLIP_Y);
+	s->popup = xdg_surface_get_popup(s->popup_xdg_surface,
+		s->xdg_surface, positioner);
+	xdg_positioner_destroy(positioner);
+	xdg_popup_add_listener(s->popup, &popup_listener, s);
+	if (serial != 0 && s->seat != NULL) {
+		xdg_popup_grab(s->popup, s->seat, serial);
+	}
+	if (popup_make_buffer(s) != 0) {
+		log_msg("popup: cannot allocate buffer");
+		popup_close(s);
+		return;
+	}
+	s->popup_open = 1;
+	s->popup_opened_ms = now_ms();
+	wl_surface_commit(s->popup_surface);
+	log_msg("popup: opened widget %d below %d,%d size %dx%d (%d rows, "
+		"hover %d)", w->id, w->x, w->y + w->h, s->popup_w,
+		s->popup_h, n, s->popup_hover);
+}
+
+static void popup_choose(struct state *s, int row)
+{
+	struct widget *w = widget_by_id(s, s->popup_widget_id);
+	int n;
+
+	if (!s->popup_open || w == NULL) {
+		popup_close(s);
+		return;
+	}
+	n = count_options(w->title);
+	if (row < 0) {
+		row = 0;
+	}
+	if (row >= n) {
+		row = n > 0 ? n - 1 : 0;
+	}
+	w->value = row;
+	log_msg("popup: widget %d selected row %d", w->id, row);
+	popup_close(s);
+	commit_frame(s);
+	dispatch_signal(s, w, -1);
+}
+
+static void popup_hover_at(struct state *s, double y)
+{
+	struct widget *w = widget_by_id(s, s->popup_widget_id);
+	const char *font;
+	int font_h;
+	int row;
+
+	if (!s->popup_open || w == NULL) {
+		return;
+	}
+	font = w->font[0] != '\0' ? w->font : s->default_font;
+	font_h = font_pixel_height(font);
+	if (font_h < 10) {
+		font_h = 10;
+	}
+	row = (int)((y - 2) / font_h);
+	if (row < 0) {
+		row = 0;
+	}
+	if (row >= count_options(w->title)) {
+		row = count_options(w->title) - 1;
+	}
+	if (row != s->popup_hover) {
+		s->popup_hover = row;
+		popup_render(s);
+		popup_attach(s);
+	}
+}
+
 static void update_scroll_from_pointer(struct state *s, struct widget *w)
 {
 	int low;
@@ -2157,6 +2465,10 @@ static void update_scroll_from_pointer(struct state *s, struct widget *w)
 
 static void handle_widget_click(struct state *s, struct widget *w)
 {
+	if (w->type == WT_POPUPMENU) {
+		popup_open(s, w, s->last_serial);
+		return;
+	}
 	if (w->type == WT_CHECKBOX) {
 		w->value = !w->value;
 		log_msg("CheckBox %d value=%d", w->id, w->value);
@@ -3722,9 +4034,12 @@ static void pointer_enter(void *data, struct wl_pointer *pointer,
 
 	(void)pointer;
 	(void)serial;
-	(void)surface;
+	s->pointer_surface = surface;
 	s->pointer_x = wl_fixed_to_double(sx);
 	s->pointer_y = wl_fixed_to_double(sy);
+	if (s->popup_open && surface == s->popup_surface) {
+		popup_hover_at(s, s->pointer_y);
+	}
 }
 
 static void pointer_leave(void *data, struct wl_pointer *pointer,
@@ -3745,6 +4060,9 @@ static void pointer_motion(void *data, struct wl_pointer *pointer,
 	(void)time;
 	s->pointer_x = wl_fixed_to_double(sx);
 	s->pointer_y = wl_fixed_to_double(sy);
+	if (s->popup_open && s->pointer_surface == s->popup_surface) {
+		popup_hover_at(s, s->pointer_y);
+	}
 }
 
 static struct widget *widget_at(struct state *s, double x, double y)
@@ -3772,6 +4090,24 @@ static void pointer_button(void *data, struct wl_pointer *pointer,
 	(void)serial;
 	(void)time;
 	if (button != 0x110) { /* BTN_LEFT */
+		return;
+	}
+	if (button_state == WL_POINTER_BUTTON_STATE_PRESSED) {
+		s->last_serial = serial;
+	}
+	if (s->popup_open) {
+		if (button_state == WL_POINTER_BUTTON_STATE_PRESSED) {
+			if (s->pointer_surface == s->popup_surface) {
+				int pick;
+
+				popup_hover_at(s, s->pointer_y);
+				pick = s->popup_hover >= 0 ?
+					s->popup_hover : 0;
+				popup_choose(s, pick);
+			} else {
+				popup_close(s);
+			}
+		}
 		return;
 	}
 	if (button_state == WL_POINTER_BUTTON_STATE_PRESSED) {
@@ -5034,6 +5370,23 @@ int fvwm_module_main(int argc, char **argv)
 		} else if (s.autokey[0] != '\0' || s.autowidget_id >= 0) {
 			s.autotrigger_ms = 800;
 		}
+		{
+			const char *auto_popup =
+				getenv("NSCDE_POC_AUTOPOPUP");
+			const char *auto_popup_id =
+				getenv("NSCDE_POC_AUTOPOPUP_ID");
+			const char *auto_popup_row =
+				getenv("NSCDE_POC_AUTOPOPUP_ROW");
+
+			s.autopopup_id = auto_popup_id != NULL ?
+				atoi(auto_popup_id) : -1;
+			s.autopopup_row = auto_popup_row != NULL ?
+				atoi(auto_popup_row) : -1;
+			s.popup_autopick_row = -1;
+			if (auto_popup != NULL && *auto_popup != '\0') {
+				s.autotrigger_ms = atoi(auto_popup);
+			}
+		}
 		if (s.autotrigger_ms <= 0 && s.autotrigger_ms != -1) {
 			s.autotrigger_ms = 800;
 		}
@@ -5082,7 +5435,19 @@ int fvwm_module_main(int argc, char **argv)
 			long elapsed = now_ms() - s.started_ms;
 			long remaining = s.autotrigger_ms - elapsed;
 			if (remaining <= 0) {
-				if (s.autokey[0] != '\0') {
+				if (s.autopopup_id >= 0) {
+					struct widget *pw = widget_by_id(&s,
+						s.autopopup_id);
+
+					if (pw != NULL) {
+						log_msg("autotrigger: open "
+							"popup widget %d",
+							pw->id);
+						popup_open(&s, pw, 0);
+						s.popup_autopick_row =
+							s.autopopup_row;
+					}
+				} else if (s.autokey[0] != '\0') {
 					unsigned int sym = xkb_keysym_from_name(
 						s.autokey, XKB_KEYSYM_NO_FLAGS);
 
@@ -5111,6 +5476,13 @@ int fvwm_module_main(int argc, char **argv)
 			}
 		}
 
+		if (s.popup_open && s.popup_autopick_row >= 0 &&
+		    now_ms() - s.popup_opened_ms >= 400) {
+			int pick = s.popup_autopick_row;
+
+			s.popup_autopick_row = -1;
+			popup_choose(&s, pick);
+		}
 		if (wl_display_flush(s.display) < 0 && errno != EAGAIN) {
 			log_msg("display flush failed");
 			break;
