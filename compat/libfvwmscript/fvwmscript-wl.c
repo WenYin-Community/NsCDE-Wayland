@@ -39,6 +39,7 @@
 #include <wayland-client.h>
 
 #include "compat-proto.h"
+#include "libs/FGettext.h"
 #include "fvwmscript-core.h"
 #include "xdg-shell-client-protocol.h"
 
@@ -554,6 +555,7 @@ static void parse_script(const char *path, struct script *sc)
 		case SEC_TOP:
 			if (strncasecmp(p, "UseGettext", 10) == 0) {
 				sc->use_gettext = 1;
+				FGettextSetLocalePath(trim(p + 10));
 			} else if (strncasecmp(p, "WindowTitle", 11) == 0 &&
 			    isspace((unsigned char)p[11])) {
 				copy_value(p + 11, sc->title,
@@ -2786,8 +2788,10 @@ static char *eval_function(struct state *s, const char *inner)
 		snprintf(value, sizeof(value), "%d", w != NULL ? w->value : 0);
 		result = strdup(value);
 	} else if (strcasecmp(name, "Gettext") == 0 && nargs >= 1) {
-		/* No catalog yet: return the source string (shim FGettext). */
-		result = eval_expr(s, args[0]);
+		char *source = eval_expr(s, args[0]);
+
+		result = strdup(FGettext(source));
+		free(source);
 	} else if (strcasecmp(name, "GetOutput") == 0 && nargs >= 3) {
 		char *cmd = eval_expr(s, args[0]);
 		char *line_s = eval_expr(s, args[1]);

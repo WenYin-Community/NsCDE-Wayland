@@ -731,3 +731,15 @@ labwc 源码并做 Phase 0 复测，**根因已定位：旧 `rc.xml.in` 把 `<de
   **真实 InputForm**（OpMode≠stdalone）经 headless 自动点击 Widget 4
   走 `SendToScript (GetScriptFather) (GetTitle 2)`，父收到 "Hello"
   （`INPUT-IPC-OK`）。`make test-compat` 扩至 **23 项全绿**。
+- ✅ **P3-5（2026-11-26）**：**gettext catalog 接入**。parser shim 的
+  `FGettext*` 改为 libintl 实现：`UseGettext {<dir>;<domain>}` 解析并
+  **展开 `$VAR`**、`setlocale(LC_ALL,"")`、按 domain 绑定目录；使用
+  64×1024 轮转缓冲返回副本，既保证 parser 保存的
+  `WindowLocaleTitle` 指针不被后续翻译覆盖，也避免长驻 applet 泄漏。
+  运行时 `Gettext()` 走同一 catalog。**关键坑**：vendored
+  `libs/FGettext.h` 在无 NLS 配置下把 `gettext`/`bindtextdomain`/
+  `dgettext` 定义成恒等宏，shim 必须先 `#undef` 才能调用 libc 真实实现
+  （否则 bind 返回值看似成功而翻译恒为原文）。验收
+  `compat/test/p3-5-gettext.sh`：用 `msgfmt` 编译 vendored
+  `NsCDE-BackdropMgr.zh_CN.po`，生成/手写两路解析器均得到
+  `样式管理器 - 背景`。`make test-compat` 扩至 **24 项全绿**。

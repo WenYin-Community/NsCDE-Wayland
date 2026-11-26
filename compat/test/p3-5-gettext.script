@@ -1,0 +1,28 @@
+#
+# P3-5 gettext catalog test (locale path substituted by the test).
+#
+UseGettext {@LOCALE@;NsCDE-BackdropMgr}
+WindowTitle {Gettext Test}
+WindowSize 300 80
+Colorset 22
+
+Init
+Begin
+   ChangeTitle 2 (Gettext {Style Manager - Backdrop})
+End
+
+Widget 1
+   Property
+   Position 0 0
+   Size 300 80
+   Type Rectangle
+End
+
+Widget 2
+   Property
+   Position 10 20
+   Size 280 30
+   Type ItemDraw
+   Flags NoReliefString Left
+   Title {}
+End
