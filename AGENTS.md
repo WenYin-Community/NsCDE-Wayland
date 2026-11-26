@@ -117,6 +117,10 @@ build/install/uninstall 三个目标。
   GetTitle/GetValue、WindowLocaleTitle、Hidden、每控件 Colorset、
   Schedule 执行、SendToModule alias/M_STRING、SendToScript 后置）
   与 P1-10..P1-14 实现清单、InputForm 验收标准。
+- **`docs/phase1-execdialog-gap-analysis.md`：Phase 1 gate 第 2 步产出**——
+  真实 ExecDialog 的差距定位（ED-1..ED-10：CheckBox/Value 属性/Add
+  等算术函数/单行 If/`$[...]` 展开/ChangeMinValue/GetTitle locale 语义/
+  Key 多 token/用户函数降级）与 P1-15..P1-18 实现清单、ExecDialog 验收标准。
 - 根 `README.md` 与根 `Makefile`：当前仓库事实。
 - `wayland/README.md`：旧 Python 方案验收清单，仅历史参考。
 - `docs/wayland-port-plan.md`：已不存在（用户在会话中删除）；其 R6-R8

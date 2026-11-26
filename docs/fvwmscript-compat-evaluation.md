@@ -606,4 +606,10 @@ labwc 源码并做 Phase 0 复测，**根因已定位：旧 `rc.xml.in` 把 `<de
   合并五段（渲染像素、ChangeValue、workaround 链路、编辑+OK→
   InfoStoreAdd、Dismiss→Quit）；`RESULT: InputForm gate passed
   (render, TextField, OK/Dismiss, workaround chain)`，全量回归十项全绿。
-  **Phase 1 剩余：ExecDialog 加载与差距评估、P1-14 SendToScript**。
+- ✅ **Phase 1 gate 第 2 步（2026-11-26）**：compatd 加载真实 ExecDialog，
+  差距定位完成 → `docs/phase1-execdialog-gap-analysis.md`
+  （ED-1..ED-10：CheckBox/Value 属性、Add 等算术函数、单行 If、
+  命令 `$[...]` 展开、ChangeMinValue、GetTitle locale 语义、Key 多 token、
+  f_DisplayURL 降级）。实测：窗口骨架/字体/workaround 链路正常；
+  CheckBox 不可见、`$pos` 为空（Add 缺失）、unknown_lines=2（Value 属性）。
+  **Phase 1 剩余：P1-14 SendToScript、P1-15..P1-18（ExecDialog gate）**。
