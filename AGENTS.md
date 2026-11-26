@@ -112,6 +112,11 @@ build/install/uninstall 三个目标。
 - **`docs/phase1-actionform-gap-analysis.md`：Phase 1 第 1 步产出**——
   真实 ActionForm 脚本的兼容差距（解析/变量/控件/事件矩阵、fvwm3 语义
   确认、P1-1..P1-10 实现清单与验收 gate）。开始 Phase 1 编码前必读。
+- **`docs/phase1-inputform-gap-analysis.md`：Phase 1 gate 第 1 步产出**——
+  真实 InputForm 的差距定位（IN-1..IN-12：TextField/ChangeValue/
+  GetTitle/GetValue、WindowLocaleTitle、Hidden、每控件 Colorset、
+  Schedule 执行、SendToModule alias/M_STRING、SendToScript 后置）
+  与 P1-10..P1-14 实现清单、InputForm 验收标准。
 - 根 `README.md` 与根 `Makefile`：当前仓库事实。
 - `wayland/README.md`：旧 Python 方案验收清单，仅历史参考。
 - `docs/wayland-port-plan.md`：已不存在（用户在会话中删除）；其 R6-R8
