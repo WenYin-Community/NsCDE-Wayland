@@ -1,0 +1,22 @@
+#
+# P4-1 workspace bridge test: report $[desk.n] once per second.
+#
+WindowTitle {Workspace Bridge Test}
+WindowSize 200 60
+Colorset 22
+
+Init
+Begin
+End
+
+PeriodicTasks
+Begin
+   Do {InfoStoreAdd p4.desk $[desk.n]}
+End
+
+Widget 1
+   Property
+   Position 0 0
+   Size 200 60
+   Type Rectangle
+End

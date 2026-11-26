@@ -19,8 +19,9 @@
 
 - `compat/compatd/`：会话守护，替代 FVWM 本体的服务面——模块孵化（argv
   双管道 fd）、`M_CONFIG_INFO` 配置流合成、FVWM 命令子集解释器、
-  InfoStore、定时任务；窗口事件桥（foreign-toplevel/ext-workspace）为
-  Phase 4 待办；
+  InfoStore、定时任务；ext-workspace → `M_NEW_DESK` 事件桥已实现
+  （`workspace.c`，更新 `$[desk.n]`/`$[page.*]` 并广播模块）；
+  foreign-toplevel 事件桥仍为待办；
 - `compat/libfvwmscript/`：`fvwmscript-wl` 前端 + `libfvwmscript-core`
   共享运行时（`fvwm_module_main`、`fvwm_applet_*`）；已接入 vendored
   `script.y` 生成解析器与全部控件，默认走 Bloc/Instr 桥接
@@ -60,7 +61,7 @@
 ```sh
 make                                      # 模板替换 → build/
 make compat                               # 兼容层：meson + ninja
-make test-compat                          # 全量验收（25 项，headless labwc）
+make test-compat                          # 全量验收（26 项，headless labwc）
 make install DESTDIR=/tmp/nscde-stage     # 分阶段安装
 ```
 

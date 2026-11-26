@@ -29,6 +29,7 @@
 
 #include "compat-proto.h"
 #include "config.h"
+#include "workspace.h"
 
 #define MAX_MODULES 32
 #define MAX_TIMERS 32
@@ -59,6 +60,10 @@ static int nmodule_args;
 static struct timer timers[MAX_TIMERS];
 static int running = 1;
 static unsigned long next_script_id = 1;
+
+/* ext-workspace -> M_NEW_DESK event bridge (Phase 4). */
+static struct workspace_bridge *workspace;
+static int workspace_enabled;
 
 static long now_ms(void)
 {
@@ -110,6 +115,35 @@ static void broadcast_named(uint32_t type, const char *text)
 			send_named(modules[i].from_fvwm, type, text);
 		}
 	}
+}
+
+/* --- workspace event bridge ------------------------------------------- */
+
+static void broadcast_new_desk(int desk)
+{
+	unsigned long body[1];
+	int i;
+
+	body[0] = (unsigned long)desk;
+	for (i = 0; i < nmodules; i++) {
+		if (modules[i].from_fvwm >= 0) {
+			compat_send_packet(modules[i].from_fvwm,
+				COMPAT_M_NEW_DESK, body, 1);
+		}
+	}
+}
+
+static void on_workspace_change(void *data, int desk, int count)
+{
+	char value[32];
+
+	(void)data;
+	snprintf(value, sizeof(value), "%d", desk);
+	config_info_set(&config, "desk.n", value);
+	config_info_set(&config, "page.nx", "0");
+	config_info_set(&config, "page.ny", "0");
+	log_msg("workspace: active desk %d of %d", desk, count);
+	broadcast_new_desk(desk);
 }
 
 /* --- module management ------------------------------------------------ */
@@ -942,11 +976,16 @@ int main(int argc, char **argv)
 	sa.sa_handler = SIG_IGN;
 	sigaction(SIGPIPE, &sa, NULL);
 
+	if (workspace_bridge_init(&workspace, on_workspace_change, NULL) == 0) {
+		workspace_enabled = 1;
+		log_msg("workspace: ext-workspace bridge active");
+	}
+
 	spawn_module(script, script, module_args, nmodule_args, 0, NULL);
 
 	while (running) {
-		struct pollfd fds[MAX_MODULES];
-		int map[MAX_MODULES];
+		struct pollfd fds[MAX_MODULES + 1];
+		int map[MAX_MODULES + 1];
 		int nfds = 0;
 		long next_deadline = -1;
 		int timeout;
@@ -959,6 +998,13 @@ int main(int argc, char **argv)
 			fds[nfds].events = POLLIN;
 			fds[nfds].revents = 0;
 			map[nfds] = j;
+			nfds++;
+		}
+		if (workspace_enabled) {
+			fds[nfds].fd = workspace_bridge_fd(workspace);
+			fds[nfds].events = POLLIN;
+			fds[nfds].revents = 0;
+			map[nfds] = -1;
 			nfds++;
 		}
 		for (j = 0; j < MAX_TIMERS; j++) {
@@ -988,7 +1034,20 @@ int main(int argc, char **argv)
 		if (rc > 0) {
 			for (j = 0; j < nfds; j++) {
 				if (fds[j].revents & (POLLIN | POLLHUP)) {
-					char *text = compat_read_text(fds[j].fd);
+					char *text;
+
+					if (map[j] < 0) {
+						if (workspace_bridge_dispatch(
+						    workspace) < 0) {
+							log_msg("workspace: "
+								"bridge "
+								"connection "
+								"lost");
+							workspace_enabled = 0;
+						}
+						continue;
+					}
+					text = compat_read_text(fds[j].fd);
 					if (text == NULL) {
 						log_msg("module '%s' pipe closed",
 							modules[map[j]].alias);
@@ -1006,6 +1065,9 @@ int main(int argc, char **argv)
 			log_msg("no modules left, exiting");
 			break;
 		}
+	}
+	if (workspace != NULL) {
+		workspace_bridge_destroy(workspace);
 	}
 	return 0;
 }

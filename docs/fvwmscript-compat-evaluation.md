@@ -757,3 +757,15 @@ labwc 源码并做 Phase 0 复测，**根因已定位：旧 `rc.xml.in` 把 `<de
   4427 px。**已知限制**：paneld 中的 applet 无法用 xdg_popup（layer
   surface 不是 xdg_surface），applet 内 PopupMenu 需后续做内联列表。
   `make test-compat` 扩至 **25 项全绿**。
+- ✅ **P4-1（2026-11-26）**：**ext-workspace → M_NEW_DESK 事件桥**。
+  新增 `compat/compatd/workspace.c`（`workspace_bridge_*`）：compatd 以
+  Wayland 客户端连接合成器，绑定 `ext_workspace_manager_v1`，监听
+  workspace/group 的 name/state/removed 与 manager.done，等待初始状态
+  （≤1s）；按 live workspace 顺序把 `STATE_ACTIVE` 句柄折算为 0-based
+  desk 索引。compatd 回调更新配置变量 `desk.n`、`page.nx/ny` 并广播
+  `M_NEW_DESK`（body[0]=desk）；主循环 poll 增加 Wayland fd
+  （`MAX_MODULES + 1`），连接失败时降级为无桥。验收
+  `compat/test/p4-1-workspace.sh`：初始 `workspace: active desk 0 of 4`、
+  模块每秒上报 `InfoStoreAdd p4.desk=0`；wsprobe 激活索引 2 后 compatd
+  记录 `active desk 2 of 4`、模块收到 `desktop change packet`、下一 tick
+  `$[desk.n]` 展开为 2。`make test-compat` 扩至 **26 项全绿**。
