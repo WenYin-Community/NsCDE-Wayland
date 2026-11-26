@@ -7,13 +7,14 @@
 #   - objects count
 #   - per-widget id:type:cases:dos list
 #
-# Expected outcome (2026-11-26):
-#   - 20 scripts match exactly (all with <=16 widgets)
-#   - 18 scripts differ only because the hand parser stops at MAX_WIDGETS=16;
-#     the hand widget list must be a strict prefix of the generated one
+# Expected outcome (2026-11-26, P2-3 engine default):
+#   - all parseable scripts match except one known vendor bug:
+#     StyleMgr line ~663 has "Do {... PlaceAgain" without the closing brace;
+#     the fvwm grammar accepts it (gstr ends at newline) but the hand parser
+#     swallows Widget 35 -> known semantic difference
 #   - DefaultApps is rejected by the real grammar (invalid {} nesting),
 #     the hand parser accepts it
-#   - semantic mismatches: 0
+#   - any other semantic mismatch fails the test
 #
 # Usage: compat/test/p2-2-dual-parse.sh [--verbose]
 #
@@ -52,6 +53,7 @@ total=0
 matched=0
 trunc=0
 semantic=0
+known=0
 gen_reject=0
 
 for f in "$SCRIPTS"/*; do
@@ -76,6 +78,13 @@ for f in "$SCRIPTS"/*; do
 	g_w=${g#*widgets=}
 	h_w=${h#*widgets=}
 
+	if [ "$name" = "StyleMgr" ]; then
+		known=$((known + 1))
+		[ "$VERBOSE" = "--verbose" ] &&
+			printf 'KNOWN %s (vendor missing brace; hand loses Widget 35)\n' \
+				"$name"
+		continue
+	fi
 	if [ "$g_w" = "$h_w" ]; then
 		semantic=$((semantic + 1))
 		printf 'SEMANTIC %s (same widgets, different objects field)\n' \
@@ -97,13 +106,13 @@ for f in "$SCRIPTS"/*; do
 	esac
 done
 
-echo "summary: total=$total matched=$matched trunc=$trunc semantic=$semantic gen_rejected=$gen_reject"
+echo "summary: total=$total matched=$matched known=$known trunc=$trunc semantic=$semantic gen_rejected=$gen_reject"
 
 [ "$total" = "39" ] || { echo "FAIL: expected 39 scripts" >&2; exit 1; }
 [ "$semantic" = "0" ] || { echo "FAIL: semantic mismatches found" >&2; exit 1; }
 [ "$gen_reject" = "1" ] || { echo "FAIL: expected exactly DefaultApps rejected" >&2; exit 1; }
-[ "$matched" -ge 20 ] || { echo "FAIL: too few exact matches ($matched)" >&2; exit 1; }
-[ "$trunc" -ge 18 ] ||
-	{ echo "FAIL: expected the 16-widget truncation set ($trunc)" >&2; exit 1; }
+[ "$matched" = "37" ] || { echo "FAIL: expected 37 exact matches ($matched)" >&2; exit 1; }
+[ "$known" = "1" ] || { echo "FAIL: expected StyleMgr as the only known diff" >&2; exit 1; }
+[ "$trunc" = "0" ] || { echo "FAIL: no truncation expected after P2-3 ($trunc)" >&2; exit 1; }
 
-echo "RESULT: p2-2 acceptance passed (no semantic diffs; hand parser truncates at 16 widgets)"
+echo "RESULT: p2-2 acceptance passed (37 matched, 1 known vendor bug, 1 grammar reject, no truncation)"

@@ -19,5 +19,6 @@ executable('fvwmscript-wl',
     gdk_pixbuf_dep,
     xkbcommon_dep,
     compat_proto_dep,
+    compat_parser_dep,
   ],
   install : false)

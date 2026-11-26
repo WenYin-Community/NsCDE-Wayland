@@ -269,3 +269,41 @@ WSM-6、WSM-8、WsPgMgr。
 
 **下一步（P2-3）**：执行引擎从行数组切到 `Bloc/Instr` 表（保留旧路径
 开关），以本工具 + 十四项功能验收为回归门。
+
+## 11. P2-3 实施结果（2026-11-26，已完成 ✅）
+
+**架构（Bloc → 语句桥接）**：
+
+- `fvwmscript-wl` 链接 `compat-parser`；新增 `parse_script_fvwm()`：
+  调用生成解析器后，把 `tabobj`/`TabCObj`/`TabIObj` 建成运行时控件模型
+  （含全部对象），并把 `Bloc/Instr` 表**逐条翻译为源级语句行**
+  （`repr_bloc_to_lines`），交由既有解释器执行——Init、事件 case、
+  SendSignal/Key/Do 全部由 Bloc 表驱动；
+- 参数解码：变量 ID（`TabNVar/TabVVar`）、常量（`+200000`）、函数
+  marker（`-150000+code`，按函数签名消费嵌套参数）、比较符
+  （`-250000+id`）、SingleClic/DoubleClic（199999/199998）；字符串常量
+  以 `{}` 保护；命令参数以空格分隔，Do/Set 保持无分隔拼接（fvwm 语义）；
+- 容量：`MAX_WIDGETS=16 → 128`（全部 39 脚本最大 56 对象）、
+  `MAX_CASES=8 → 16`（FontMgr widget 101 有 10 个 case）；
+  `struct state` 改为静态存储；
+- **回退开关**：`NSCDE_WL_PARSER=hand` 使用旧手写解析器；
+  `NSCDE_WLV_PARSE_STATS` 强制手写路径（供 P2-2 对比）。
+
+**验证**：
+
+- 全部 Phase 0/1 功能验收在 fvwm 引擎下通过（十七项，含两个 gate）；
+- P2-2 复跑：`matched=37 known=1 trunc=0 semantic=0 gen_rejected=1`
+  ——16 控件截断完全消除；唯一已知差异为 `StyleMgr` 第 ~663 行
+  `Do {... PlaceAgain` **缺右花括号**（生成语法按 gstr 换行规则接受，
+  手写解析器严格导致丢 Widget 35，vendor 数据缺陷，已记录）。
+
+**残余与后续**：
+
+1. `Loop`/`While`（type 15/16）暂未桥接（脚本中少量使用，日志告警）；
+2. 桥接层是源级翻译；原生 Bloc 解释器（直接按 `TabCom` 分派）留待
+   Phase 3 与指令全覆盖一起做；
+3. `DefaultApps`/`StyleMgr` 两处 vendor 脚本缺陷应由 NsCDE 数据侧修复。
+
+**Phase 2 门槛状态**：解析器已由生成实现接管（默认），39 脚本解析
+37 匹配 + 1 已知缺陷 + 1 语法拒绝；全控件移植（P2-4）与 39 脚本启动
+冒烟矩阵为下一步。

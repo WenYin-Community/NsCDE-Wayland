@@ -41,10 +41,10 @@
 #include "compat-proto.h"
 #include "xdg-shell-client-protocol.h"
 
-#define MAX_WIDGETS 16
-#define MAX_CASES 8
+#define MAX_WIDGETS 128
+#define MAX_CASES 16
 #define MAX_CASE_COMMANDS 8
-#define COMMAND_MAX 1024
+#define COMMAND_MAX 512
 #define MAX_VARS 64
 #define MAX_TABARGS 16
 #define MAX_ICON_CACHE 16
@@ -3603,11 +3603,622 @@ static void print_parse_stats(struct script *sc)
 	fflush(stdout);
 }
 
+
+/* --- fvwm3 parser bridge (P2-3) --------------------------------------- */
+
+/*
+ * The vendored fvwm3 grammar compiles scripts into Bloc/Instr tables.
+ * For execution we translate those tables back into the source-level
+ * statement lines understood by the existing interpreter (exec_lines_block),
+ * which keeps all Phase 1 semantics (Set/If/Do/SendSignal/Key/...) intact
+ * while removing the hand parser's widget cap.
+ */
+
+#include "parser-entry.h"
+#include "types.h"
+
+extern TabObj *tabobj;
+extern int nbobj;
+extern ScriptProp *scriptprop;
+extern CaseObj *TabCObj;
+extern Bloc **TabIObj;
+extern char **TabNVar;
+extern char **TabVVar;
+extern int NbVar;
+extern FILE *yyin;
+extern int yyparse(void);
+extern char *ScriptName;
+void InitVarGlob(void);
+
+struct repr_buf {
+	char *data;
+	size_t len;
+	size_t cap;
+};
+
+static void repr_init(struct repr_buf *b)
+{
+	b->cap = 256;
+	b->len = 0;
+	b->data = calloc(1, b->cap);
+}
+
+static void repr_free(struct repr_buf *b)
+{
+	free(b->data);
+	b->data = NULL;
+	b->len = b->cap = 0;
+}
+
+static void repr_add(struct repr_buf *b, const char *text)
+{
+	size_t n = strlen(text);
+
+	if (b->len + n + 1 > b->cap) {
+		while (b->len + n + 1 > b->cap) {
+			b->cap *= 2;
+		}
+		b->data = realloc(b->data, b->cap);
+	}
+	memcpy(b->data + b->len, text, n + 1);
+	b->len += n;
+}
+
+static const char *fvwm_func_name(int code)
+{
+	static const char *names[] = {
+		NULL,
+		"GetValue", "GetTitle", "GetOutput", "NumToHex", "HexToNum",
+		"Add", "Mult", "Div", "StrCopy", "LaunchScript",
+		"GetScriptFather", "ReceivFromScript", "RemainderOfDiv",
+		"GetTime", "GetScriptArgument", "GetFore", "GetBack",
+		"GetHili", "GetShad", "GetMinValue", "GetMaxValue", "GetPid",
+		"SendMsgAndGet", "Parse", "LastString", "Gettext"
+	};
+
+	if (code <= 0 || code >= (int)(sizeof(names) / sizeof(names[0]))) {
+		return NULL;
+	}
+	return names[code];
+}
+
+static int fvwm_func_argc(int code)
+{
+	switch (code) {
+	case 1: case 2: case 5: case 10: case 12: case 15: case 16:
+	case 17: case 18: case 19: case 20: case 21:
+		return 1;
+	case 3: case 9: case 23:
+		return 3;
+	case 4: case 6: case 7: case 8: case 13: case 24:
+		return 2;
+	case 11: case 14: case 22: case 25:
+		return 0;
+	case 26:
+		return 1;
+	default:
+		return 0;
+	}
+}
+
+static int repr_one_arg(long *args, int nargs, int *pos, struct repr_buf *b);
+
+static int repr_arg_sequence(long *args, int nargs, int start,
+	struct repr_buf *b)
+{
+	int pos = start;
+
+	while (pos < nargs) {
+		if (repr_one_arg(args, nargs, &pos, b) != 0) {
+			return -1;
+		}
+	}
+	return 0;
+}
+
+static int repr_arg_sequence_sep(long *args, int nargs, int start,
+	struct repr_buf *b)
+{
+	int pos = start;
+	int first = 1;
+
+	while (pos < nargs) {
+		if (!first) {
+			repr_add(b, " ");
+		}
+		if (repr_one_arg(args, nargs, &pos, b) != 0) {
+			return -1;
+		}
+		first = 0;
+	}
+	return 0;
+}
+
+/* Raw value (unquoted) for Key's key/modifier arguments. */
+static void repr_raw_value(long *args, int nargs, int *pos, char *out,
+	size_t outsz)
+{
+	long v;
+
+	out[0] = '\0';
+	if (*pos >= nargs) {
+		return;
+	}
+	v = args[(*pos)++];
+	if (v >= 200000) {
+		snprintf(out, outsz, "%ld", v - 200000);
+	} else if (v >= 0 && v <= NbVar && TabNVar != NULL && TabVVar != NULL) {
+		if (TabNVar[v] != NULL && *TabNVar[v] != '\0') {
+			snprintf(out, outsz, "%s", TabNVar[v]);
+		} else if (TabVVar[v] != NULL) {
+			snprintf(out, outsz, "%s", TabVVar[v]);
+		}
+	}
+}
+
+static int repr_one_arg(long *args, int nargs, int *pos, struct repr_buf *b)
+{
+	long v;
+	char tmp[64];
+
+	if (*pos >= nargs) {
+		return -1;
+	}
+	v = args[*pos];
+	(*pos)++;
+
+	if (v == 199999) {
+		repr_add(b, "-1");
+		return 0;
+	}
+	if (v == 199998) {
+		repr_add(b, "-2");
+		return 0;
+	}
+	if (v >= 200000) {
+		snprintf(tmp, sizeof(tmp), "%ld", v - 200000);
+		repr_add(b, tmp);
+		return 0;
+	}
+	if (v <= -249000) {
+		/* comparison operator used as an argument value */
+		static const char *ops[] = {
+			NULL, "<", "<=", "==", ">=", ">", "<>"
+		};
+		int id = (int)(v + 250000);
+
+		if (id >= 1 && id <= 6) {
+			repr_add(b, ops[id]);
+			return 0;
+		}
+		repr_add(b, "==");
+		return 0;
+	}
+	if (v < 0) {
+		int code = (int)(v + 150000);
+		int argc = fvwm_func_argc(code);
+		const char *name = fvwm_func_name(code);
+		int i;
+
+		if (name == NULL) {
+			repr_add(b, "{}");
+			return 0;
+		}
+		repr_add(b, "(");
+		repr_add(b, name);
+		for (i = 0; i < argc; i++) {
+			repr_add(b, " ");
+			if (repr_one_arg(args, nargs, pos, b) != 0) {
+				break;
+			}
+		}
+		repr_add(b, ")");
+		return 0;
+	}
+	/* variable id (0..NbVar); constants have an empty name */
+	{
+		int id = (int)v;
+		const char *name = (id >= 0 && id <= NbVar && TabNVar != NULL) ?
+			TabNVar[id] : NULL;
+		const char *value = (id >= 0 && id <= NbVar && TabVVar != NULL) ?
+			TabVVar[id] : NULL;
+
+		if (name != NULL && *name != '\0') {
+			repr_add(b, "$");
+			repr_add(b, name);
+		} else if (value != NULL) {
+			repr_add(b, "{");
+			repr_add(b, value);
+			repr_add(b, "}");
+		} else {
+			repr_add(b, "{}");
+		}
+	}
+	return 0;
+}
+
+static void add_line(char ***lines, int *n, int *cap, const char *line)
+{
+	if (*n >= *cap) {
+		*cap = *cap == 0 ? 16 : *cap * 2;
+		*lines = realloc(*lines, (size_t)*cap * sizeof(char *));
+	}
+	(*lines)[(*n)++] = strdup(line);
+}
+
+static void repr_bloc_to_lines(const Bloc *bloc, char ***lines, int *n,
+	int *cap, int depth);
+
+static void repr_arg_lines(const Bloc *bloc, char ***lines, int *n, int *cap,
+	int depth, const char *prefix)
+{
+	struct repr_buf b;
+	char *line;
+
+	repr_init(&b);
+	repr_add(&b, prefix);
+	if (bloc != NULL && bloc->NbInstr >= 0 &&
+	    repr_arg_sequence(bloc->TabInstr[0].TabArg,
+	    bloc->TabInstr[0].NbArg, 0, &b) == 0) {
+		/* unused: this helper exists for symmetry */
+	}
+	line = b.data;
+	add_line(lines, n, cap, line);
+	repr_free(&b);
+	(void)depth;
+}
+
+static void repr_bloc_to_lines(const Bloc *bloc, char ***lines, int *n,
+	int *cap, int depth)
+{
+	int i;
+
+	if (bloc == NULL || depth > 16) {
+		return;
+	}
+	for (i = 0; i <= bloc->NbInstr; i++) {
+		const Instr *in = &bloc->TabInstr[i];
+		struct repr_buf b;
+
+		repr_init(&b);
+		switch (in->Type) {
+		case 1: /* Exec / Do */
+			repr_add(&b, "Do ");
+			repr_arg_sequence(in->TabArg, in->NbArg, 0, &b);
+			add_line(lines, n, cap, b.data);
+			break;
+		case 2:
+			repr_add(&b, "HideWidget ");
+			repr_arg_sequence_sep(in->TabArg, in->NbArg, 0, &b);
+			add_line(lines, n, cap, b.data);
+			break;
+		case 3:
+			repr_add(&b, "ShowWidget ");
+			repr_arg_sequence_sep(in->TabArg, in->NbArg, 0, &b);
+			add_line(lines, n, cap, b.data);
+			break;
+		case 4:
+			repr_add(&b, "ChangeValue ");
+			repr_arg_sequence_sep(in->TabArg, in->NbArg, 0, &b);
+			add_line(lines, n, cap, b.data);
+			break;
+		case 5:
+			repr_add(&b, "ChangePosition ");
+			repr_arg_sequence_sep(in->TabArg, in->NbArg, 0, &b);
+			add_line(lines, n, cap, b.data);
+			break;
+		case 6:
+			repr_add(&b, "ChangeSize ");
+			repr_arg_sequence_sep(in->TabArg, in->NbArg, 0, &b);
+			add_line(lines, n, cap, b.data);
+			break;
+		case 7:
+			repr_add(&b, "ChangeIcon ");
+			repr_arg_sequence_sep(in->TabArg, in->NbArg, 0, &b);
+			add_line(lines, n, cap, b.data);
+			break;
+		case 8:
+			repr_add(&b, "ChangeTitle ");
+			repr_arg_sequence_sep(in->TabArg, in->NbArg, 0, &b);
+			add_line(lines, n, cap, b.data);
+			break;
+		case 9:
+			repr_add(&b, "ChangeFont ");
+			repr_arg_sequence_sep(in->TabArg, in->NbArg, 0, &b);
+			add_line(lines, n, cap, b.data);
+			break;
+		case 10:
+			repr_add(&b, "ChangeForeColor ");
+			repr_arg_sequence_sep(in->TabArg, in->NbArg, 0, &b);
+			add_line(lines, n, cap, b.data);
+			break;
+		case 11: { /* Set $var = expr */
+			int pos = 0;
+			struct repr_buf expr;
+
+			repr_init(&expr);
+			if (in->NbArg >= 1) {
+				int id = in->TabArg[0];
+				const char *name = (id >= 0 && id <= NbVar &&
+					TabNVar != NULL) ? TabNVar[id] : NULL;
+
+				pos = 1;
+				repr_add(&b, "Set $");
+				if (name != NULL) {
+					repr_add(&b, name);
+				}
+				repr_add(&b, " = ");
+				repr_arg_sequence(in->TabArg, in->NbArg, pos,
+					&expr);
+				repr_add(&b, expr.data);
+				repr_free(&expr);
+			}
+			add_line(lines, n, cap, b.data);
+			break;
+		}
+		case 12:
+			repr_add(&b, "SendSignal ");
+			repr_arg_sequence_sep(in->TabArg, in->NbArg, 0, &b);
+			add_line(lines, n, cap, b.data);
+			break;
+		case 13:
+			add_line(lines, n, cap, "Quit");
+			break;
+		case 14: { /* If */
+			int cond_n = in->NbArg - 2;
+			int pos = 0;
+			struct repr_buf lhs;
+			struct repr_buf rhs;
+			int block_then = cond_n;
+			int block_else = cond_n + 1;
+			const char *op = "==";
+			int op_id;
+
+			repr_init(&lhs);
+			repr_init(&rhs);
+			repr_one_arg(in->TabArg, cond_n, &pos, &lhs);
+			op_id = pos < cond_n ? (int)(in->TabArg[pos] + 250000) :
+				3;
+			pos++;
+			repr_one_arg(in->TabArg, cond_n, &pos, &rhs);
+			{
+				static const char *ops[] = {
+					NULL, "<", "<=", "==", ">=", ">", "<>"
+				};
+
+				if (op_id >= 1 && op_id <= 6) {
+					op = ops[op_id];
+				}
+			}
+			repr_add(&b, "If ");
+			repr_add(&b, lhs.data);
+			repr_add(&b, " ");
+			repr_add(&b, op);
+			repr_add(&b, " ");
+			repr_add(&b, rhs.data);
+			repr_add(&b, " Then");
+			add_line(lines, n, cap, b.data);
+			add_line(lines, n, cap, "Begin");
+			repr_bloc_to_lines((const Bloc *)in->TabArg[block_then],
+				lines, n, cap, depth + 1);
+			add_line(lines, n, cap, "End");
+			if (block_else < in->NbArg &&
+			    in->TabArg[block_else] != 0) {
+				add_line(lines, n, cap, "Else");
+				add_line(lines, n, cap, "Begin");
+				repr_bloc_to_lines(
+					(const Bloc *)in->TabArg[block_else],
+					lines, n, cap, depth + 1);
+				add_line(lines, n, cap, "End");
+			}
+			repr_free(&lhs);
+			repr_free(&rhs);
+			break;
+		}
+		case 15:
+		case 16:
+			log_msg("fvwm parser: Loop/While not bridged yet");
+			break;
+		case 17:
+			repr_add(&b, "WarpPointer ");
+			repr_arg_sequence_sep(in->TabArg, in->NbArg, 0, &b);
+			add_line(lines, n, cap, b.data);
+			break;
+		case 18:
+			repr_add(&b, "WriteToFile ");
+			repr_arg_sequence_sep(in->TabArg, in->NbArg, 0, &b);
+			add_line(lines, n, cap, b.data);
+			break;
+		case 19:
+			repr_add(&b, "ChangeBackColor ");
+			repr_arg_sequence_sep(in->TabArg, in->NbArg, 0, &b);
+			add_line(lines, n, cap, b.data);
+			break;
+		case 21:
+			repr_add(&b, "ChangeMaxValue ");
+			repr_arg_sequence_sep(in->TabArg, in->NbArg, 0, &b);
+			add_line(lines, n, cap, b.data);
+			break;
+		case 22:
+			repr_add(&b, "ChangeMinValue ");
+			repr_arg_sequence_sep(in->TabArg, in->NbArg, 0, &b);
+			add_line(lines, n, cap, b.data);
+			break;
+		case 23:
+			repr_add(&b, "SendToScript ");
+			repr_arg_sequence_sep(in->TabArg, in->NbArg, 0, &b);
+			add_line(lines, n, cap, b.data);
+			break;
+		case 24:
+			repr_add(&b, "ChangeColorset ");
+			repr_arg_sequence_sep(in->TabArg, in->NbArg, 0, &b);
+			add_line(lines, n, cap, b.data);
+			break;
+		case 25: { /* Key <key> <mods> <widget> <signal> <args> */
+			int pos = 0;
+			char raw[128];
+
+			repr_add(&b, "Key ");
+			repr_raw_value(in->TabArg, in->NbArg, &pos, raw,
+				sizeof(raw));
+			repr_add(&b, raw);
+			repr_add(&b, " ");
+			repr_raw_value(in->TabArg, in->NbArg, &pos, raw,
+				sizeof(raw));
+			repr_add(&b, raw);
+			repr_add(&b, " ");
+			repr_one_arg(in->TabArg, in->NbArg, &pos, &b);
+			repr_add(&b, " ");
+			repr_one_arg(in->TabArg, in->NbArg, &pos, &b);
+			repr_add(&b, " ");
+			repr_arg_sequence(in->TabArg, in->NbArg, pos, &b);
+			add_line(lines, n, cap, b.data);
+			break;
+		}
+		case 26:
+			repr_add(&b, "ChangeLocaleTitle ");
+			repr_arg_sequence_sep(in->TabArg, in->NbArg, 0, &b);
+			add_line(lines, n, cap, b.data);
+			break;
+		case 27:
+			repr_add(&b, "ChangeWindowTitle ");
+			repr_arg_sequence_sep(in->TabArg, in->NbArg, 0, &b);
+			add_line(lines, n, cap, b.data);
+			break;
+		case 28:
+			repr_add(&b, "ChangeWindowTitle (GetScriptArgument ");
+			repr_arg_sequence_sep(in->TabArg, in->NbArg, 0, &b);
+			repr_add(&b, ")");
+			add_line(lines, n, cap, b.data);
+			break;
+		default:
+			log_msg("fvwm parser: unbridged instruction type %d",
+				in->Type);
+			break;
+		}
+		repr_free(&b);
+	}
+}
+
+static int parse_script_fvwm(const char *path, const char *name,
+	struct script *sc)
+{
+	struct compat_parse_result res;
+	int i;
+	int align_map[4] = { ALIGN_NONE, ALIGN_CENTER, ALIGN_LEFT,
+		ALIGN_RIGHT };
+
+	if (compat_parse_script(path, name, &res) != 0) {
+		return -1;
+	}
+	memset(sc, 0, sizeof(*sc));
+	sc->width = res.width;
+	sc->height = res.height;
+	sc->colorset = scriptprop != NULL ? scriptprop->colorset : -1;
+	sc->use_gettext = scriptprop != NULL && scriptprop->usegettext;
+	sc->pressed_widget = -1;
+	if (scriptprop != NULL && scriptprop->titlewin != NULL) {
+		snprintf(sc->title, sizeof(sc->title), "%s",
+			scriptprop->titlewin);
+	}
+	for (i = 0; i <= nbobj && sc->nwidgets < MAX_WIDGETS; i++) {
+		struct widget *w = &sc->widgets[sc->nwidgets++];
+		const char *type = (*tabobj)[i].type;
+		int c;
+
+		memset(w, 0, sizeof(*w));
+		w->id = (*tabobj)[i].id;
+		w->type = type != NULL ? widget_type_from_name(type) :
+			WT_UNKNOWN;
+		w->x = (*tabobj)[i].x;
+		w->y = (*tabobj)[i].y;
+		w->w = (*tabobj)[i].width;
+		w->h = (*tabobj)[i].height;
+		if (w->w == 0) {
+			w->w = 1;
+		}
+		if (w->h == 0) {
+			w->h = 1;
+		}
+		if ((*tabobj)[i].title != NULL) {
+			snprintf(w->title, sizeof(w->title), "%s",
+				(*tabobj)[i].title);
+		}
+		if ((*tabobj)[i].font != NULL) {
+			snprintf(w->font, sizeof(w->font), "%s",
+				(*tabobj)[i].font);
+		}
+		if ((*tabobj)[i].icon != NULL) {
+			snprintf(w->icon, sizeof(w->icon), "%s",
+				(*tabobj)[i].icon);
+		}
+		w->colorset = (*tabobj)[i].colorset;
+		w->value = (*tabobj)[i].value;
+		w->hidden = (*tabobj)[i].flags[0] != 0;
+		w->no_relief_string = (*tabobj)[i].flags[1] != 0;
+		w->no_focus = (*tabobj)[i].flags[2] != 0;
+		if ((*tabobj)[i].flags[3] >= 0 &&
+		    (*tabobj)[i].flags[3] <= 3) {
+			w->align = (*tabobj)[i].flags[3] == 0 ? ALIGN_CENTER :
+				align_map[(*tabobj)[i].flags[3]];
+		}
+		if (TabCObj != NULL && TabCObj[i].NbCase >= 0 &&
+		    TabIObj != NULL && TabIObj[i] != NULL) {
+			int ncases = TabCObj[i].NbCase + 1;
+
+			if (ncases > MAX_CASES) {
+				ncases = MAX_CASES;
+			}
+			w->ncases = ncases;
+			for (c = 0; c < ncases; c++) {
+				struct event_case *ec = &w->cases[c];
+				int cap = 0;
+
+				ec->signal = TabCObj[i].LstCase[c];
+				repr_bloc_to_lines(&TabIObj[i][c],
+					&ec->lines, &ec->nlines, &cap, 0);
+				/* dump support: collect Do/Exec reprs */
+				{
+					int li;
+					int ci = 0;
+
+					for (li = 0; li < ec->nlines; li++) {
+						const char *ln =
+							ec->lines[li];
+
+						if (strncasecmp(ln, "Do ",
+						    3) == 0 && ci <
+						    MAX_CASE_COMMANDS) {
+							snprintf(
+								ec->commands[ci],
+								COMMAND_MAX,
+								"%s",
+								ln + 3);
+							ci++;
+						}
+					}
+					ec->ncommands = ci;
+				}
+			}
+		}
+	}
+	if (scriptprop != NULL && scriptprop->initbloc != NULL) {
+		int cap = 0;
+
+		repr_bloc_to_lines(scriptprop->initbloc,
+			&sc->init_lines, &sc->ninit_lines, &cap, 0);
+	}
+	log_msg("fvwm parser: %d widget(s), %d init line(s)",
+		sc->nwidgets, sc->ninit_lines);
+	return 0;
+}
+
 /* --- main loop -------------------------------------------------------- */
+
 
 int main(int argc, char **argv)
 {
-	struct state s;
+	static struct state s;
 	const char *script_arg;
 	char script_path[4096];
 	struct pollfd fds[2];
@@ -3640,7 +4251,28 @@ int main(int argc, char **argv)
 			script_arg);
 	}
 
-	parse_script(script_path, &s.script);
+	{
+		const char *engine = getenv("NSCDE_WL_PARSER");
+		int use_hand = engine != NULL &&
+			strcasecmp(engine, "hand") == 0;
+		int parsed;
+
+		if (getenv("NSCDE_WLV_PARSE_STATS") != NULL) {
+			/* P2-2 comparisons always use the hand parser. */
+			use_hand = 1;
+		}
+		if (!use_hand) {
+			parsed = parse_script_fvwm(script_path,
+				script_arg, &s.script);
+			if (parsed != 0) {
+				log_msg("fvwm parser failed, falling back "
+					"to the hand parser");
+				parse_script(script_path, &s.script);
+			}
+		} else {
+			parse_script(script_path, &s.script);
+		}
+	}
 	if (getenv("NSCDE_WLV_PARSE_STATS") != NULL) {
 		print_parse_stats(&s.script);
 		return 0;

@@ -651,4 +651,12 @@ labwc 源码并做 Phase 0 复测，**根因已定位：旧 `rc.xml.in` 把 `<de
   Do 归属）；39 脚本结果 `matched=20 trunc=18 semantic=0 gen_rejected=1`
   ——18 个差异全部是手写解析器 `MAX_WIDGETS=16` 截断（前 16 控件逐字节
   一致），无语义差异；生成解析器最高支持 56 对象（WindowMgr）；新增
-  `p2-2-dual-parse.sh`（--verbose 输出清单）。P2-3 切换 Bloc 后截断消除。
+  `p2-2-dual-parse.sh`（--verbose 输出清单）。
+- ✅ **P2-3（2026-11-26）**：执行引擎切到 `Bloc/Instr`——`fvwmscript-wl`
+  链接 compat-parser，`parse_script_fvwm()` 把生成解析器的
+  tabobj/TabIObj 建成运行时模型并逐条翻译为语句行驱动既有解释器
+  （参数解码覆盖变量/常量/函数/比较符/信号）；`MAX_WIDGETS 16→128`、
+  `MAX_CASES 8→16`，16 控件截断消除；`NSCDE_WL_PARSER=hand` 保留回退。
+  十七项功能验收在 fvwm 引擎下全绿；P2-2 复跑
+  `matched=37 known=1 trunc=0 semantic=0`（StyleMgr 为 vendor 缺括号
+  缺陷）。残余：Loop/While 未桥接、原生 Bloc 分派留 Phase 3。

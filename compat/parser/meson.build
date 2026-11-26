@@ -36,7 +36,14 @@ compat_parser_lib = static_library('compat-parser',
 
 compat_parser_dep = declare_dependency(
   link_with : compat_parser_lib,
-  include_directories : [parser_include])
+  include_directories : [
+    parser_include,
+    include_directories('.'),
+    fvwm_root_include,
+    fvwmscript_include,
+    fvwm_libs_include,
+  ],
+  dependencies : [freetype_dep, fontconfig_dep])
 
 executable('compat-parse-probe',
   'probe.c',
