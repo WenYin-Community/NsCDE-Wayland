@@ -616,5 +616,11 @@ labwc 源码并做 Phase 0 复测，**根因已定位：旧 `rc.xml.in` 把 `<de
   Value 属性）与 GetTitle locale-effective 语义；ExecDialog 两个复选框
   可见并可切换（unknown_lines=0、locale 前导空格保留）、合成用例像素
   校验（checked × 93px / unchecked 0px）、双向切换日志；新增
-  `p1-15-checkbox.sh`，十一项全绿。ExecDialog 剩余：P1-16（Add/单行 If）、
-  P1-17（`$[...]`/ChangeMinValue/Key 多 token）、P1-18（降级 + gate）。
+  `p1-15-checkbox.sh`，十一项全绿。
+- ✅ **P1-16（2026-11-26）**：算术函数 Add/Mult/Div/RemainderOfDiv、
+  单行 If/Then/Else（块与单指令分流）、修饰符精确优先于 Any、
+  ChangeValue 按控件类型钳制；ExecDialog `$pos/$posmax=1`、
+  Ctrl+Return→TerminalMode→ChangeValue 2=1→Quit、
+  Shift+Return→LeaveOpen→ChangeValue 3=1，合成 Then/Else 分支验证；
+  新增 `p1-16-arithmetic.sh`，十二项全绿。剩余：P1-17（`$[...]` 展开/
+  ChangeMinValue/Key 多 token）、P1-18（降级 + ExecDialog gate）。

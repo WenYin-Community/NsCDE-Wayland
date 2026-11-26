@@ -1,0 +1,45 @@
+#
+# P1-16 synthetic case: single-instruction If/Then/Else (no Begin/End).
+# Widget 1 value 0 -> Then branch; Widget 2 value 1 -> Else branch.
+#
+WindowTitle {Single If Test}
+WindowSize 220 80
+
+Widget 1
+   Property
+   Size 150 20
+   Position 10 10
+   Type TextField
+   Title {abc}
+   Colorset 20
+   Main
+      Case message of
+      SingleClic :
+      Begin
+         If (GetValue 1) == 0 Then
+            ChangeValue 1 5
+         Else
+            ChangeValue 1 0
+      End
+      End
+End
+
+Widget 2
+   Property
+   Size 150 20
+   Position 10 40
+   Type TextField
+   Title {xyz}
+   Value 1
+   Colorset 20
+   Main
+      Case message of
+      SingleClic :
+      Begin
+         If (GetValue 2) == 0 Then
+            ChangeValue 2 5
+         Else
+            ChangeValue 2 0
+      End
+      End
+End

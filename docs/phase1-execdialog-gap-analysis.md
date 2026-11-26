@@ -188,3 +188,33 @@ after-init widget 3 ... size=232x28 ... value=0 locale=' Leave this dialog open'
 **剩余（ExecDialog 路径）**：ED-3/ED-4（Add 等算术函数、单行 If）、
 ED-5/ED-6/ED-8（`$[...]` 展开、ChangeMin/MaxValue、Key 多 token）、
 ED-9/ED-10（用户函数降级、Exec 语义）→ P1-16..P1-18 与 ExecDialog gate。
+
+## 8. P1-16 实施结果（2026-11-26，已完成 ✅）
+
+**实现**：
+
+- **算术函数**：`Add`/`Mult`/`Div`/`RemainderOfDiv`（fvwm3 的 `atoi` 语义；
+  除零返回 0）；
+- **单行 `If/Then/Else`**：块形式（下一行为 `Begin`）与单指令形式分流，
+  单指令形式按「下一行为 Then 体、可选 Else 体」执行；
+  修正块处理器先前截获单行 If 导致两分支均执行的问题；
+- **修饰符优先级**：`dispatch_key` 两遍匹配——精确修饰符优先于
+  `Key … A`（Any）；`NSCDE_POC_AUTOKEY_MODS` 测试钩子模拟 C/S/M；
+- **ChangeValue 修正**：仅 TextField 按光标钳制，CheckBox 直接赋值
+  （此前 CheckBox 被钳到标题长度 0）。
+
+**实测证据**（ExecDialog / 合成用例）：
+
+```
+ExecDialog init: Set $pos = '1' / Set $posmax = '1'      ← Add()
+Ctrl+Return:  Set $keystr = 'TerminalMode' -> ChangeValue 2 = 1 -> Quit
+Shift+Return: Set $keystr = 'LeaveOpen'    -> ChangeValue 3 = 1
+合成：Then 分支 ChangeValue 1 = 3（5 钳到文本长 3）、Else 分支 ChangeValue 2 = 0
+```
+
+- 十二项验收全绿（新增 `p1-16-arithmetic.sh`）：`phase 0`、`p1-1`、`p1-2`、
+  `p1-6`、`p1-8`、`p1-9`、`p1-10`、`p1-11`、`p1-12/p1-13`、`p1-15`、
+  `p1-16`、`inputform-gate`。
+
+**剩余**：ED-5/ED-6/ED-8（`$[...]` 展开、ChangeMinValue/MaxValue、
+Key 多 token）→ P1-17；ED-9/ED-10 + ExecDialog gate → P1-18。

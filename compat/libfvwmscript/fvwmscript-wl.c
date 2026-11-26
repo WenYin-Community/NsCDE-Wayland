@@ -214,6 +214,8 @@ struct state {
 	int autotrigger_ms;
 	int autowidget_id; /* -1 = first widget */
 	char autokey[64];
+	int test_mods_active;
+	unsigned int test_mods;
 	long started_ms;
 };
 
@@ -1854,7 +1856,11 @@ static int mods_match(struct state *s, unsigned int mods)
 	if (mods & MOD_ANY) {
 		return 1;
 	}
-	if (s->xkb_state != NULL) {
+	if (s->test_mods_active) {
+		ctrl = (s->test_mods & MOD_CTRL) != 0;
+		shift = (s->test_mods & MOD_SHIFT) != 0;
+		alt = (s->test_mods & MOD_ALT) != 0;
+	} else if (s->xkb_state != NULL) {
 		ctrl = xkb_state_mod_name_is_active(s->xkb_state,
 			XKB_MOD_NAME_CTRL, XKB_STATE_MODS_EFFECTIVE) > 0;
 		shift = xkb_state_mod_name_is_active(s->xkb_state,
@@ -1965,14 +1971,19 @@ static void textfield_move(struct widget *w, int direction)
 	}
 }
 
-static int dispatch_key(struct state *s, unsigned int keysym)
+static int dispatch_key_pass(struct state *s, unsigned int keysym,
+	int any_pass)
 {
 	int i;
 
 	for (i = 0; i < s->script.nkeys; i++) {
 		struct key_binding *b = &s->script.keys[i];
 		struct widget *w;
+		int is_any = (b->mods & MOD_ANY) != 0;
 
+		if ((any_pass && !is_any) || (!any_pass && is_any)) {
+			continue;
+		}
 		if (b->keysym != keysym || !mods_match(s, b->mods)) {
 			continue;
 		}
@@ -1987,6 +1998,15 @@ static int dispatch_key(struct state *s, unsigned int keysym)
 		return 1;
 	}
 	return 0;
+}
+
+static int dispatch_key(struct state *s, unsigned int keysym)
+{
+	/* Specific modifier bindings win over Key ... A (any) bindings. */
+	if (dispatch_key_pass(s, keysym, 0)) {
+		return 1;
+	}
+	return dispatch_key_pass(s, keysym, 1);
 }
 
 /* Feed an unbound key press to the focused TextField. */
@@ -2250,6 +2270,30 @@ static char *eval_function(struct state *s, const char *inner)
 		} else {
 			result = strdup("");
 		}
+	} else if ((strcasecmp(name, "Add") == 0 ||
+	    strcasecmp(name, "Mult") == 0 ||
+	    strcasecmp(name, "Div") == 0 ||
+	    strcasecmp(name, "RemainderOfDiv") == 0) && nargs >= 2) {
+		char *a_s = eval_expr(s, args[0]);
+		char *b_s = eval_expr(s, args[1]);
+		long a = atol(a_s);
+		long b = atol(b_s);
+		long r = 0;
+		char out[64];
+
+		if (strcasecmp(name, "Add") == 0) {
+			r = a + b;
+		} else if (strcasecmp(name, "Mult") == 0) {
+			r = a * b;
+		} else if (strcasecmp(name, "Div") == 0) {
+			r = b != 0 ? a / b : 0;
+		} else {
+			r = b != 0 ? a % b : 0;
+		}
+		free(a_s);
+		free(b_s);
+		snprintf(out, sizeof(out), "%ld", r);
+		result = strdup(out);
 	} else if (strcasecmp(name, "LastString") == 0 ||
 	    strcasecmp(name, "GetLastString") == 0) {
 		result = strdup(s->script.last_string);
@@ -2741,13 +2785,17 @@ static void exec_script_statement(struct state *s, const char *line)
 
 		if (w != NULL) {
 			int value = eval_int(s, args[1]);
-			int len = (int)strlen(w->title);
 
-			if (value < 0) {
-				value = 0;
-			}
-			if (value > len) {
-				value = len;
+			if (w->type == WT_TEXTFIELD) {
+				int len = (int)strlen(w->title);
+
+				/* TextField value is the caret position. */
+				if (value < 0) {
+					value = 0;
+				}
+				if (value > len) {
+					value = len;
+				}
 			}
 			w->value = value;
 			log_msg("ChangeValue %d = %d", w->id, w->value);
@@ -2834,7 +2882,8 @@ static void exec_lines_block(struct state *s, char **lines, int nlines,
 			continue;
 		}
 		if (strncasecmp(line, "If", 2) == 0 &&
-		    isspace((unsigned char)line[2])) {
+		    isspace((unsigned char)line[2]) &&
+		    i + 1 < end && strcasecmp(lines[i + 1], "Begin") == 0) {
 			char cond[1024];
 			char *then;
 			int truth;
@@ -2877,6 +2926,40 @@ static void exec_lines_block(struct state *s, char **lines, int nlines,
 				}
 			}
 			i = (else_end > 0 ? else_end : body_end) + 1;
+			continue;
+		}
+		if (strncasecmp(line, "If", 2) == 0 &&
+		    isspace((unsigned char)line[2])) {
+			/* single-instruction form:
+			 *   If cond Then <statement>
+			 *   Else <statement>
+			 * with no Begin/End block. */
+			char cond[1024];
+			char *then;
+			int truth;
+			int then_body = i + 1;
+			int else_kw = then_body + 1;
+			int has_else = else_kw < end &&
+				strcasecmp(lines[else_kw], "Else") == 0;
+
+			snprintf(cond, sizeof(cond), "%s", line + 2);
+			then = strcasestr(cond, "Then");
+			if (then != NULL) {
+				*then = '\0';
+			}
+			truth = eval_condition(s, trim(cond));
+			if (truth) {
+				if (then_body < end) {
+					exec_script_statement(s,
+						lines[then_body]);
+				}
+			} else if (has_else && else_kw + 1 < end) {
+				exec_script_statement(s, lines[else_kw + 1]);
+			}
+			if (!s->running) {
+				return;
+			}
+			i = has_else ? else_kw + 2 : then_body + 1;
 			continue;
 		}
 		exec_script_statement(s, line);
@@ -3538,6 +3621,23 @@ int main(int argc, char **argv)
 		if (auto_key != NULL) {
 			snprintf(s.autokey, sizeof(s.autokey), "%s",
 				auto_key);
+		}
+		{
+			const char *mods = getenv(
+				"NSCDE_POC_AUTOKEY_MODS");
+
+			if (mods != NULL) {
+				s.test_mods_active = 1;
+				if (strchr(mods, 'C') != NULL) {
+					s.test_mods |= MOD_CTRL;
+				}
+				if (strchr(mods, 'S') != NULL) {
+					s.test_mods |= MOD_SHIFT;
+				}
+				if (strchr(mods, 'M') != NULL) {
+					s.test_mods |= MOD_ALT;
+				}
+			}
 		}
 		if (auto_click != NULL && *auto_click != '\0') {
 			s.autotrigger_ms = atoi(auto_click);
