@@ -45,7 +45,7 @@
 #define MAX_CASES 16
 #define MAX_CASE_COMMANDS 8
 #define COMMAND_MAX 512
-#define MAX_VARS 64
+#define MAX_VARS 256
 #define MAX_TABARGS 16
 #define MAX_ICON_CACHE 16
 #define MAX_KEY_BINDINGS 32

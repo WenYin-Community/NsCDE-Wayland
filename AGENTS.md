@@ -15,16 +15,18 @@
 - **数据完全独立**（Q3/Q8/Q9）：NsCDE 脚本/配置/工具 vendor 到
   `vendor/nscde/`，运行时不读系统 NsCDE 安装。
 
-核心组件（Phase 0 PoC 已落地）：
+核心组件：
 
 - `compat/compatd/`：会话守护，替代 FVWM 本体的服务面——模块孵化（argv
   双管道 fd）、`M_CONFIG_INFO` 配置流合成、FVWM 命令子集解释器、
   InfoStore、定时任务；窗口事件桥（foreign-toplevel/ext-workspace）为
   Phase 4 待办；
 - `compat/libfvwmscript/`：`fvwmscript-wl`，Wayland 原生 FvwmScript 前端
-  （xdg-shell + shm + cairo + Pango）；当前为语言子集 PoC，Phase 2/3 接入
-  完整 `script.y` 解析与全部控件；applet 形态（面板宿主进程内
-  wl_subsurface）在 Phase 4；
+  （xdg-shell + shm + cairo + Pango）；已接入 vendored `script.y` 生成解析器
+  与全部控件，默认走 Bloc/Instr 桥接（`NSCDE_WL_PARSER=hand` 可回退）；
+- `compat/panel/`：`nscde-paneld`，FrontPanel 宿主——wlr-layer-shell
+  底板（79px exclusive zone）+ 同客户端 `wl_subsurface` applet 嵌入
+  （C1 方案，Phase 3 第一步已跑通）；真实 applet 运行时为下一步；
 - `compat/proto/`：fvwm3 模块协议库（字节级兼容，双向 framing 不同：
   模块→fvwm 为文本帧，fvwm→模块为数据包）；
 - `compat/tools/wsprobe.c`：ext-workspace-v1 C 客户端（事件桥首块代码）；
@@ -36,6 +38,8 @@
 ## 目录
 
 - `compat/`：兼容层（C，meson）。`compat/build/` 为构建产物（忽略）。
+- `compat/panel/`：`nscde-paneld` 源与演示 applet（`applet-demo.script`）、
+  layer-shell 协议 XML。
 - `compat/vendor/fvwm3/`：FvwmScript 源码 + 协议库子集（UPSTREAM.md）。
 - `vendor/nscde/`：NsCDE 数据/工具全量（UPSTREAM.md）：
   `lib/scripts/`（39 脚本）、`nscde_tools/`、`data/{fvwm,defaults,palettes,
@@ -51,7 +55,7 @@
 ```sh
 make                                      # 模板替换 → build/
 make compat                               # 兼容层：meson + ninja
-make test-compat                          # Phase 0 端到端验收（headless labwc）
+make test-compat                          # 全量验收（20 项，headless labwc）
 make install DESTDIR=/tmp/nscde-stage     # 分阶段安装
 ```
 

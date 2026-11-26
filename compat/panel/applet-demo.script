@@ -1,0 +1,30 @@
+#
+# C1 embedding demo applet (Phase 3 step 1).
+#
+WindowTitle {Demo Applet}
+WindowSize 120 48
+
+Widget 1
+   Property
+   Size 120 48
+   Position 0 0
+   Type Rectangle
+End
+
+Widget 2
+   Property
+   Size 116 20
+   Position 2 4
+   Type ItemDraw
+   Flags NoReliefString Left
+   Title {Applet Demo}
+End
+
+Widget 3
+   Property
+   Size 108 16
+   Position 8 26
+   Type ItemDraw
+   Flags NoReliefString Left
+   Title {C1 subsurface}
+End

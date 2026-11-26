@@ -374,6 +374,8 @@ labwc 源码并做 Phase 0 复测，**根因已定位：旧 `rc.xml.in` 把 `<de
 
 ### Phase 3 — 全控件与脚本间 IPC（2-3 周）
 
+- **前置（P3-1，已落地）：FrontPanel 宿主 + C1 进程内 wl_subsurface
+  嵌入**——C1 是整体架构的关键风险点，先于其余 IPC 验证；
 - 其余控件（List/Menu/PopupMenu/H·VScrollBar/H·VDipstick/MiniScroll）；
 - xdg_popup+grab；LaunchScript/SendToScript/ReceivFromScript（socket 替代 X Selection）；
 - gettext 链接与 catalog。
@@ -668,3 +670,19 @@ labwc 源码并做 Phase 0 复测，**根因已定位：旧 `rc.xml.in` 把 `<de
   达成：生成解析器为默认路径（DefaultApps 因 vendor 语法缺陷回退），
   39 脚本全部启动。残余：Loop/While、PopupMenu 弹出交互、TabCom 原生
   分派、两处 vendor 缺陷 → Phase 3 处理。
+- ✅ **P3-1（2026-11-26）**：**FrontPanel 宿主与 C1 进程内嵌入跑通**
+  （原 Phase 4 内容前置验证，因为它是全局架构风险点）。新增
+  `compat/panel/paneld.c`：wlr-layer-shell 底部面板（anchor 左/右/下，
+  exclusive zone 79，namespace `nscde-panel`）+ 同客户端
+  `wl_subsurface` applet 宿主；applet 经 vendored fvwm3 语法解析
+  （`applet: parsed 'Demo Applet' 120x48, 3 widget(s)`），cairo/Pango
+  渲染控件文本；合成器侧验证 applet 作为子表面可见
+  （`applet: embedded via wl_subsurface at 24,8 size 120x48`）。
+  修复两个关键点：**(1)** subsurface 位置是父 surface 双缓冲状态，
+  父 surface 必须再 commit 一次才生效（否则 applet 完全不可见）；
+  **(2)** `MAX_VARS 64→256`——FontMgr 有 167 个唯一变量、ColorMgr
+  214 个，原容量导致 `variable table full` 丢弃 34 个 `$FontName`/
+  `$FontStyle` 等，冒烟矩阵偶发超时。验收
+  `compat/test/p3-1-panel.sh`：面板 79px 条带 face/highlight/shadow
+  像素 + applet 区域深色文本像素（实测 260）；`make test-compat`
+  扩至 **20 项全绿**。

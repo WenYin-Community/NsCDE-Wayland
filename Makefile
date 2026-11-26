@@ -103,3 +103,4 @@ test-compat: compat
 	compat/test/p2-1-parser.sh
 	compat/test/p2-2-dual-parse.sh
 	compat/test/scripts-smoke.sh
+	compat/test/p3-1-panel.sh
