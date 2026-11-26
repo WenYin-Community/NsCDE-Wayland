@@ -1,0 +1,189 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  NsCDE Wayland - labwc configuration
+  Colours and geometry follow the NsCDE preview (Broica palette):
+    surface  #999999   hi #d2d2d3   sh #4f4f50
+    active   #eda870   (window/menu title)
+    menu     #93abbf   (items)  active item #4992a7
+-->
+<labwc_config>
+
+  <core>
+    <desktops number="4">
+      <names>
+        <name>One</name>
+        <name>Two</name>
+        <name>Three</name>
+        <name>Four</name>
+      </names>
+    </desktops>
+    <gap>0</gap>
+    <adaptiveSync>no</adaptiveSync>
+    <allowTearing>no</allowTearing>
+    <reuseOutputMode>no</reuseOutputMode>
+  </core>
+
+  <theme>
+    <name>NsCDE</name>
+    <cornerRadius>0</cornerRadius>
+    <!-- CDE button layout: menu on the left, iconify/maximize on the right -->
+    <titlebar>
+      <layout>menu:iconify,max</layout>
+    </titlebar>
+    <font place="ActiveWindow">
+      <name>sans</name>
+      <size>10</size>
+      <weight>normal</weight>
+      <slant>normal</slant>
+    </font>
+    <font place="InactiveWindow">
+      <name>sans</name>
+      <size>10</size>
+      <weight>normal</weight>
+      <slant>normal</slant>
+    </font>
+    <font place="MenuHeader">
+      <name>sans</name>
+      <size>10</size>
+      <weight>normal</weight>
+      <slant>normal</slant>
+    </font>
+    <font place="MenuItem">
+      <name>sans</name>
+      <size>10</size>
+      <weight>normal</weight>
+      <slant>normal</slant>
+    </font>
+    <font place="OnScreenDisplay">
+      <name>sans</name>
+      <size>10</size>
+      <weight>normal</weight>
+      <slant>normal</slant>
+    </font>
+    <font place="WindowMenu">
+      <name>sans</name>
+      <size>10</size>
+      <weight>normal</weight>
+      <slant>normal</slant>
+    </font>
+  </theme>
+
+  <keyboard>
+    <default/>
+    <!-- CDE keyboard model, translated from data/fvwm/Keybindings.cua -->
+
+    <!-- Root menu: Menu key, Shift+Esc and Super+Space -->
+    <keybind key="Menu">
+      <action name="ShowMenu" menu="root-menu"/>
+    </keybind>
+    <keybind key="S-Escape">
+      <action name="ShowMenu" menu="root-menu"/>
+    </keybind>
+    <keybind key="W-Space">
+      <action name="ShowMenu" menu="root-menu"/>
+    </keybind>
+
+    <!-- Window operations menu: Super+Esc (was Win+Menu) -->
+    <keybind key="W-Escape">
+      <action name="ShowMenu" menu="client-menu"/>
+    </keybind>
+
+    <!-- Window list: Ctrl+Esc -->
+    <keybind key="C-Escape">
+      <action name="Execute" command="wofi --show window"/>
+    </keybind>
+
+    <!-- Window cycling -->
+    <keybind key="A-Tab">
+      <action name="NextWindow"/>
+    </keybind>
+    <keybind key="W-Tab">
+      <action name="GoToDesktop" to="right"/>
+    </keybind>
+    <keybind key="W-S-Tab">
+      <action name="GoToDesktop" to="left"/>
+    </keybind>
+
+    <!-- Desktops: Ctrl+cursor like the original, plus Super+1..4 -->
+    <keybind key="C-Left">
+      <action name="GoToDesktop" to="left"/>
+    </keybind>
+    <keybind key="C-Right">
+      <action name="GoToDesktop" to="right"/>
+    </keybind>
+    <keybind key="W-1">
+      <action name="GoToDesktop" to="1"/>
+    </keybind>
+    <keybind key="W-2">
+      <action name="GoToDesktop" to="2"/>
+    </keybind>
+    <keybind key="W-3">
+      <action name="GoToDesktop" to="3"/>
+    </keybind>
+    <keybind key="W-4">
+      <action name="GoToDesktop" to="4"/>
+    </keybind>
+    <keybind key="W-S-Left">
+      <action name="GoToDesktop" to="left"/>
+    </keybind>
+    <keybind key="W-S-Right">
+      <action name="GoToDesktop" to="right"/>
+    </keybind>
+
+    <!-- Terminal and application finder -->
+    <keybind key="W-F12">
+      <action name="Execute" command="xterm"/>
+    </keybind>
+    <keybind key="A-F12">
+      <action name="Execute" command="wofi --show drun"/>
+    </keybind>
+
+    <!-- Window resize/zoom -->
+    <keybind key="W-F8">
+      <action name="ToggleMaximize" direction="both"/>
+    </keybind>
+    <keybind key="W-S-F8">
+      <action name="UnMaximize"/>
+    </keybind>
+    <keybind key="W-A-r">
+      <action name="SnapToEdge" direction="right"/>
+    </keybind>
+    <keybind key="W-A-h">
+      <action name="SnapToEdge" direction="left"/>
+    </keybind>
+
+    <!-- Screen lock: Super+Alt+L -->
+    <keybind key="W-A-l">
+      <action name="Execute" command="swaylock -f"/>
+    </keybind>
+
+    <!-- Screenshot -->
+    <keybind key="Print">
+      <action name="Execute" command="grim -g &quot;$(slurp)&quot; - | wl-copy"/>
+    </keybind>
+  </keyboard>
+
+  <mouse>
+    <default/>
+    <context name="Desktop">
+      <mousebind button="Right" action="Press">
+        <action name="ShowMenu" menu="root-menu"/>
+      </mousebind>
+      <mousebind button="Middle" action="Press">
+        <action name="ShowMenu" menu="client-list-combined-menu"/>
+      </mousebind>
+      <mousebind direction="Up" action="Scroll">
+        <action name="GoToDesktop" to="left"/>
+      </mousebind>
+      <mousebind direction="Down" action="Scroll">
+        <action name="GoToDesktop" to="right"/>
+      </mousebind>
+    </context>
+    <context name="TitleBar">
+      <mousebind button="Left" action="DoubleClick">
+        <action name="ToggleMaximize"/>
+      </mousebind>
+    </context>
+  </mouse>
+
+</labwc_config>

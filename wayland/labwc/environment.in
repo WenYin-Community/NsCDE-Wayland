@@ -1,0 +1,6 @@
+# NsCDE Wayland session environment (read by labwc)
+# Keep DPI at 96 for Xwayland/Motif clients; Wayland-native clients
+# scale themselves.
+Xft.dpi=96
+MOZ_ENABLE_WAYLAND=1
+_JAVA_AWT_WM_NONREPARENTING=1

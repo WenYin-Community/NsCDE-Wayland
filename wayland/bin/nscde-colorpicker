@@ -1,0 +1,33 @@
+#!/bin/sh
+
+#
+# This file is a part of the NsCDE - Not so Common Desktop Environment
+# Licence: GPLv3
+#
+
+# CDE colorpicker equivalent: click a pixel, its hex value is copied to
+# the clipboard (replaces the X11 colorpicker C program).
+
+GEOM=$(slurp -p 2>/dev/null) || exit 0
+
+TMP=$(mktemp --suffix=.png) || exit 1
+if ! grim -g "$GEOM" "$TMP" 2>/dev/null; then
+   rm -f "$TMP"
+   exit 1
+fi
+
+COLOR=$(python3 - "$TMP" <<'PY'
+import sys
+from PIL import Image
+image = Image.open(sys.argv[1]).convert("RGB")
+r, g, b = image.getpixel((0, 0))
+print("#%02x%02x%02x" % (r, g, b))
+PY
+)
+rm -f "$TMP"
+
+[ -n "$COLOR" ] || exit 1
+printf '%s' "$COLOR" | wl-copy
+if command -v notify-send >/dev/null 2>&1; then
+   notify-send "NsCDE Colorpicker" "Copied $COLOR"
+fi

@@ -1,0 +1,118 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  NsCDE Wayland - labwc root menu
+  Translated from data/fvwm/Menus.fvwmconf (MenuFvwmRoot + m_RootMenu).
+  Applications is a pipemenu (nscde-app-menu wraps labwc-menu-generator
+  and filters X11-only NsCDE launchers).
+-->
+<openbox_menu>
+
+<menu id="root-menu" label="Workspace Menu">
+
+  <menu id="applications" label="Applications" execute="nscde-app-menu"/>
+
+  <separator/>
+
+  <item label="Terminal">
+    <action name="Execute" command="xterm"/>
+  </item>
+
+  <separator/>
+
+  <menu id="desktop-menu" label="Desktop">
+    <item label="Next Desktop">
+      <action name="GoToDesktop" to="right"/>
+    </item>
+    <item label="Previous Desktop">
+      <action name="GoToDesktop" to="left"/>
+    </item>
+    <separator/>
+    <item label="One">
+      <action name="GoToDesktop" to="1"/>
+    </item>
+    <item label="Two">
+      <action name="GoToDesktop" to="2"/>
+    </item>
+    <item label="Three">
+      <action name="GoToDesktop" to="3"/>
+    </item>
+    <item label="Four">
+      <action name="GoToDesktop" to="4"/>
+    </item>
+    <separator/>
+    <item label="Reconfigure">
+      <action name="Reconfigure"/>
+    </item>
+  </menu>
+
+  <menu id="window-ops" label="Window Operations">
+    <item label="Iconify">
+      <action name="Iconify"/>
+    </item>
+    <item label="Maximize">
+      <action name="ToggleMaximize" direction="both"/>
+    </item>
+    <item label="Always on Top">
+      <action name="ToggleAlwaysOnTop"/>
+    </item>
+    <item label="Occupy All Desktops">
+      <action name="ToggleOmnipresent"/>
+    </item>
+    <separator/>
+    <item label="Snap Left">
+      <action name="SnapToEdge" direction="left"/>
+    </item>
+    <item label="Snap Right">
+      <action name="SnapToEdge" direction="right"/>
+    </item>
+    <item label="Unsnap">
+      <action name="UnMaximize"/>
+    </item>
+    <separator/>
+    <item label="Send to One">
+      <action name="SendToDesktop" to="1" follow="yes"/>
+    </item>
+    <item label="Send to Two">
+      <action name="SendToDesktop" to="2" follow="yes"/>
+    </item>
+    <item label="Send to Three">
+      <action name="SendToDesktop" to="3" follow="yes"/>
+    </item>
+    <item label="Send to Four">
+      <action name="SendToDesktop" to="4" follow="yes"/>
+    </item>
+    <separator/>
+    <item label="Close">
+      <action name="Close"/>
+    </item>
+  </menu>
+
+  <menu id="windows-menu" label="Windows">
+    <item label="Window List">
+      <action name="Execute" command="wofi --show window"/>
+    </item>
+    <item label="Next Window">
+      <action name="NextWindow"/>
+    </item>
+    <item label="Previous Window">
+      <action name="PreviousWindow"/>
+    </item>
+    <separator/>
+    <item label="Close Window">
+      <action name="Close"/>
+    </item>
+  </menu>
+
+  <separator/>
+
+  <item label="Lock Screen">
+    <action name="Execute" command="swaylock -f"/>
+  </item>
+
+  <item label="Exit NsCDE">
+    <action name="Execute" command="nscde-exit"/>
+  </item>
+
+</menu>
+
+</openbox_menu>

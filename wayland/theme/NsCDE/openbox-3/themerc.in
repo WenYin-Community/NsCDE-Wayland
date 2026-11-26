@@ -1,0 +1,49 @@
+# NsCDE labwc theme (Openbox-3 format)
+#
+# Colours are taken from the NsCDE preview screenshot and the Broica
+# palette it is built from:
+#   surface  #999999 (Motif base grey)  hi #d2d2d3  sh #4f4f50
+#   active   #eda870 (window title, menu title, active border)
+#   menu     #93abbf (menu items)  active item #4992a7
+#
+# labwc supports only Solid/Gradient textures, so the Motif 3D bevel is
+# approximated with a short vertical gradient plus a 5px border.
+
+border.width: 5
+
+window.active.title.bg: Gradient Vertical
+window.active.title.bg.color: #f4c39a
+window.active.title.bg.colorTo: #eda870
+window.active.label.text.color: #ffffff
+window.active.border.color: #eda870
+
+window.inactive.title.bg: Gradient Vertical
+window.inactive.title.bg.color: #b3b3b4
+window.inactive.title.bg.colorTo: #999999
+window.inactive.label.text.color: #ffffff
+window.inactive.border.color: #999999
+
+window.label.text.justify: Center
+
+# CDE title bar height is derived from button size
+window.button.width: 20
+window.button.height: 20
+window.button.spacing: 2
+
+window.active.button.unpressed.image.color: #ffffff
+window.inactive.button.unpressed.image.color: #ffffff
+
+# Menus: light blue-grey body, teal active row, orange title bar
+menu.items.bg: Solid
+menu.items.bg.color: #93abbf
+menu.items.text.color: #000000
+menu.items.active.bg: Solid
+menu.items.active.bg.color: #4992a7
+menu.items.active.text.color: #ffffff
+menu.title.bg: Solid
+menu.title.bg.color: #eda870
+menu.title.text.color: #ffffff
+menu.title.text.justify: Center
+
+osd.bg.color: #999999
+osd.label.text.color: #000000

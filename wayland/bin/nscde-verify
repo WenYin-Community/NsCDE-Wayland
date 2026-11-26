@@ -1,0 +1,103 @@
+#!/bin/sh
+
+#
+# This file is a part of the NsCDE - Not so Common Desktop Environment
+# Licence: GPLv3
+#
+
+# Verify the NsCDE Wayland installation. Run this inside the Wayland
+# session (or any shell) to check files, dependencies and config syntax.
+
+WAYLAND_DATADIR="${NSCDE_WAYLAND_DATADIR:-@DATADIR@}"
+WAYLAND_LIBDIR="${NSCDE_WAYLAND_LIBDIR:-@LIBDIR@}"
+NSCDE_BINDIR="${NSCDE_BINDIR:-/usr/local/bin}"
+NSCDE_THEMEDIR="${NSCDE_THEMEDIR:-/usr/local/share/themes/NsCDE/openbox-3}"
+
+fail=0
+pass() { printf '  OK   %s\n' "$1"; }
+bad()  { printf '  FAIL %s\n' "$1"; fail=$((fail + 1)); }
+
+check_file() {
+   if [ -f "$1" ]; then pass "$2"; else bad "$2 ($1)"; fi
+}
+
+check_dir() {
+   if [ -d "$1" ]; then pass "$2"; else bad "$2 ($1)"; fi
+}
+
+check_cmd() {
+   if command -v "$1" >/dev/null 2>&1; then pass "$2"; else bad "$2 ($1)"; fi
+}
+
+echo "NsCDE Wayland installation check"
+echo "  DATADIR=$WAYLAND_DATADIR"
+echo "  LIBDIR=$WAYLAND_LIBDIR"
+echo ""
+
+echo "Binaries:"
+check_file "$NSCDE_BINDIR/nscde-wayland"  "session launcher"
+check_file "$NSCDE_BINDIR/nscde-theme"    "theme generator"
+check_file "$NSCDE_BINDIR/nscde-app-menu" "applications pipemenu"
+check_file "$NSCDE_BINDIR/nscde-exit"     "exit dialog"
+check_file "$NSCDE_BINDIR/nscde-colorpicker" "colorpicker"
+echo ""
+
+echo "Configuration:"
+check_file "$WAYLAND_DATADIR/labwc/rc.xml"     "labwc rc.xml"
+check_file "$WAYLAND_DATADIR/labwc/menu.xml"   "labwc menu.xml"
+check_file "$WAYLAND_DATADIR/labwc/autostart"  "labwc autostart"
+check_file "$WAYLAND_DATADIR/labwc/environment" "labwc environment"
+check_file "$WAYLAND_DATADIR/swaylock.conf"    "swaylock theme"
+check_file "$NSCDE_THEMEDIR/themerc" "default themerc"
+check_file "/usr/share/wayland-sessions/nscde-wayland.desktop" "display-manager session entry"
+echo ""
+
+echo "Panel:"
+check_file "$WAYLAND_LIBDIR/panel.py"   "nscde_paneld"
+check_file "$WAYLAND_LIBDIR/tray.py"    "SNI tray"
+check_file "$WAYLAND_LIBDIR/stylemgr.py" "style manager"
+check_dir  "$WAYLAND_DATADIR/icons"                  "panel icons"
+echo ""
+
+echo "Dependencies:"
+for cmd in labwc swaybg swaylock swayidle wofi wtype grim slurp wl-copy dunst xterm xdg-open; do
+   check_cmd "$cmd" "$cmd"
+done
+echo ""
+
+echo "Python:"
+if python3 -c 'import gi; gi.require_version("Gtk","3.0"); gi.require_version("GtkLayerShell","0.1")' 2>/dev/null; then
+   pass "PyGObject GTK3 + GtkLayerShell"
+else
+   bad "PyGObject GTK3 + GtkLayerShell"
+fi
+if python3 -c 'import pywayland' 2>/dev/null; then
+   pass "pywayland (ext-workspace ready)"
+else
+   bad "pywayland (ext-workspace ready)"
+fi
+echo ""
+
+echo "Config syntax:"
+if command -v xmllint >/dev/null 2>&1; then
+   if xmllint --noout "$WAYLAND_DATADIR/labwc/rc.xml" 2>/dev/null; then
+      pass "rc.xml XML valid"
+   else
+      bad "rc.xml XML valid"
+   fi
+   if xmllint --noout "$WAYLAND_DATADIR/labwc/menu.xml" 2>/dev/null; then
+      pass "menu.xml XML valid"
+   else
+      bad "menu.xml XML valid"
+   fi
+else
+   echo "  SKIP xmllint not installed"
+fi
+echo ""
+
+if [ "$fail" -eq 0 ]; then
+   echo "RESULT: all checks passed"
+   exit 0
+fi
+echo "RESULT: $fail check(s) failed"
+exit 1

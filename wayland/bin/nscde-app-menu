@@ -1,0 +1,65 @@
+#!/usr/bin/env python3
+
+#
+# This file is a part of the NsCDE - Not so Common Desktop Environment
+# Licence: GPLv3
+#
+
+"""Applications menu generator for the labwc pipemenu protocol.
+
+Wraps the official labwc-menu-generator (XDG menus) and removes entries
+that call nscde_fvwmclnt: those are launchers for the X11/FVWM session
+and cannot work in a Wayland session. Empty categories are pruned.
+"""
+
+import subprocess
+import sys
+import xml.etree.ElementTree as ET
+
+GENERATOR = "labwc-menu-generator"
+X11_ONLY_MARKER = "nscde_fvwmclnt"
+EMPTY_MENU = '<?xml version="1.0" encoding="UTF-8"?>\n<openbox_pipe_menu/>'
+
+
+def prune(elem):
+    for item in list(elem.findall("item")):
+        if X11_ONLY_MARKER in ET.tostring(item, encoding="unicode"):
+            elem.remove(item)
+    for sub in list(elem.findall("menu")):
+        prune(sub)
+        if len(sub) == 0:
+            elem.remove(sub)
+
+
+def main():
+    try:
+        proc = subprocess.run(
+            [GENERATOR], capture_output=True, text=True, timeout=30
+        )
+    except (FileNotFoundError, subprocess.TimeoutExpired):
+        print(EMPTY_MENU)
+        return 1
+    if proc.returncode != 0 or not proc.stdout.strip():
+        print(EMPTY_MENU)
+        return 1
+    try:
+        root = ET.fromstring(proc.stdout)
+    except ET.ParseError:
+        print(EMPTY_MENU)
+        return 1
+
+    top = root.find("menu")
+    if top is not None:
+        prune(top)
+
+    print('<?xml version="1.0" encoding="UTF-8"?>')
+    print("<openbox_pipe_menu>")
+    if top is not None:
+        for child in list(top):
+            print(ET.tostring(child, encoding="unicode"))
+    print("</openbox_pipe_menu>")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

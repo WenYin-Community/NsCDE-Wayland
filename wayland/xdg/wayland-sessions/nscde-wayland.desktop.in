@@ -1,0 +1,6 @@
+[Desktop Entry]
+Name=NsCDE (Wayland)
+Comment=Not so Common Desktop Environment on labwc
+Exec=@STARTNSCDEWAYLAND@
+Type=Application
+DesktopNames=NsCDE

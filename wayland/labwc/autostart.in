@@ -1,0 +1,54 @@
+#!/bin/sh
+
+#
+# This file is a part of the NsCDE - Not so Common Desktop Environment
+# Licence: GPLv3
+#
+
+# NsCDE Wayland autostart (labwc). Phase 0: wallpaper and notification
+# daemon only. Front panel, workspace monitor and per-desktop backdrops
+# are added in later phases.
+
+# Backdrop: the CDE Desk1-Ankh pattern used by the X11 session (tiled),
+# regenerated from the user's backer if needed. Falls back to the themed
+# solid colour.
+BACKDROP_COLOR='#474e58'
+if [ -r "${XDG_CONFIG_HOME:-$HOME/.config}/nscde-wayland/backdrop.color" ]; then
+   BACKDROP_COLOR=$(cat "${XDG_CONFIG_HOME:-$HOME/.config}/nscde-wayland/backdrop.color")
+fi
+mkdir -p "${XDG_CONFIG_HOME:-$HOME/.config}/nscde-wayland"
+BACKDROP_IMG="${XDG_CONFIG_HOME:-$HOME/.config}/nscde-wayland/backdrop.png"
+if [ ! -f "$BACKDROP_IMG" ]; then
+   SRC="$HOME/.NsCDE/backer/Desk1-Ankh.pm"
+   if [ -f "$SRC" ] && command -v magick >/dev/null 2>&1; then
+      magick "xpm:$SRC" "$BACKDROP_IMG" 2>/dev/null
+   elif [ -f "@DATADIR@/backdrops/Desk1-Ankh.png" ]; then
+      cp "@DATADIR@/backdrops/Desk1-Ankh.png" "$BACKDROP_IMG"
+   fi
+fi
+if [ -f "$BACKDROP_IMG" ]; then
+   swaybg -i "$BACKDROP_IMG" -m tile &
+else
+   swaybg -c "$BACKDROP_COLOR" &
+fi
+
+# Front panel: self-drawn nscde_paneld, sfwbar as fallback.
+export NSCDE_WAYLAND_ICONS="@DATADIR@/icons"
+if [ -f "@LIBDIR@/panel.py" ]; then
+   python3 "@LIBDIR@/panel.py" &
+elif command -v sfwbar >/dev/null 2>&1; then
+   sfwbar -f "@DATADIR@/sfwbar/sfwbar.config" \
+          -c "@DATADIR@/sfwbar/panel.css" &
+fi
+
+# Idle handling: lock the screen after 5 minutes, lock before sleep.
+if command -v swayidle >/dev/null 2>&1; then
+   swayidle -w \
+      timeout 300 'swaylock -f -c "@DATADIR@/swaylock.conf"' \
+      before-sleep 'swaylock -f -c "@DATADIR@/swaylock.conf"' &
+fi
+
+# Notification daemon (Wayland native).
+if command -v dunst >/dev/null 2>&1; then
+   dunst &
+fi

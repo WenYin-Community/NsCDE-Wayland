@@ -1,0 +1,148 @@
+#!/usr/bin/env bash
+
+#
+# This file is a part of the NsCDE - Not so Common Desktop Environment
+# Author: Hegel3DReloaded
+# Licence: GPLv3
+#
+
+# NsCDE Wayland session launcher (labwc compositor).
+# Mirrors bin/nscde.in where it makes sense on Wayland: environment,
+# keyring and input method setup. X11-only pieces (xdpyinfo, xset,
+# pre-Xwayland xrdb) are skipped or deferred.
+
+if [ -z "$HOME" ]; then
+   echo "Error: HOME not set." >&2
+   exit 2
+fi
+
+export NSCDE_VERSION="@VERSION@"
+
+if [ "$1" = "-V" ]; then
+   echo "NsCDE Version $NSCDE_VERSION"
+   exit 0
+elif [ "$1" = "-v" ]; then
+   echo "$NSCDE_VERSION"
+   exit 0
+fi
+
+export NSCDE_OS=$(uname -s)
+export NSCDE_ROOT=@PREFIX@
+export NSCDE_WAYLAND_DATADIR=@DATADIR@
+export NSCDE_WAYLAND_LIBDIR=@LIBDIR@
+export NSCDE_TOOLSDIR=@NSCDE_TOOLSDIR@
+export FVWM_USERDIR="${HOME}/.NsCDE"
+
+# Default palette (Broica matches the classic NsCDE preview look)
+export NSCDE_PALETTE="${NSCDE_PALETTE:-Broica}"
+export NSCDE_PALETTE_NCOLORS="${NSCDE_PALETTE_NCOLORS:-8}"
+
+mkdir -p "${FVWM_USERDIR}/tmp"
+
+case ":$PATH:" in
+   *":@BINDIR@:"*) ;;
+   *) export PATH="${PATH}:@BINDIR@" ;;
+esac
+
+# Wayland session identity
+export XDG_SESSION_TYPE=wayland
+export XDG_CURRENT_DESKTOP=NsCDE
+export XDG_SESSION_DESKTOP=NsCDE
+
+# Find labwc. This is a critical point.
+if [ -z "${LABWC_BIN:-}" ]; then
+   LABWC_BIN=$(command -v labwc 2>/dev/null)
+fi
+if [ -z "$LABWC_BIN" ]; then
+   echo "Error: cannot find labwc in $PATH and LABWC_BIN is not set. Exiting." >&2
+   exit 3
+fi
+
+# labwc configuration directory: user copy wins over system defaults.
+WL_CONFDIR="${XDG_CONFIG_HOME:-${HOME}/.config}/nscde-wayland/labwc"
+if [ ! -r "${WL_CONFDIR}/rc.xml" ]; then
+   WL_CONFDIR="@DATADIR@/labwc"
+fi
+
+# X resources and app-defaults only affect Xwayland clients. Xwayland is
+# started lazily by labwc, so xrdb runs from autostart once it is up;
+# here we only validate and export the resource directory.
+if [ -d "${FVWM_USERDIR}/app-defaults" ]; then
+   export XAPPLRESDIR="${FVWM_USERDIR}/app-defaults"
+else
+   echo "Notice: ${FVWM_USERDIR}/app-defaults does not exist" >&2
+fi
+
+# Start a Secret Service provider so that browser cookies and passwords
+# use the same encryption key as in the GNOME/KDE desktop session.
+# The desktop backend is chosen from the user's wallet data:
+#   KDE:   kwalletrc present or ~/.local/share/kwalletd* data exists
+#   GNOME: ~/.local/share/keyrings data exists (and no KDE wallet data)
+# Skipped if a provider is already running.
+if ! busctl --user call org.freedesktop.DBus /org/freedesktop/DBus \
+     org.freedesktop.DBus NameHasOwner s org.freedesktop.secrets 2>/dev/null | grep -q true; then
+   if [ -r "${HOME}/.config/kwalletrc" ] || [ -d "${HOME}/.local/share/kwalletd" ]; then
+      if [ -x /usr/bin/ksecretd ]; then
+         /usr/bin/ksecretd >/dev/null 2>&1 &
+      elif [ -x /usr/bin/kwalletd6 ]; then
+         /usr/bin/kwalletd6 >/dev/null 2>&1 &
+      elif [ -x /usr/bin/kwalletd5 ]; then
+         /usr/bin/kwalletd5 >/dev/null 2>&1 &
+      elif [ -x /usr/bin/gnome-keyring-daemon ]; then
+         eval $(/usr/bin/gnome-keyring-daemon --start --components=secrets 2>/dev/null)
+         export SSH_AUTH_SOCK
+      fi
+   elif [ -d "${HOME}/.local/share/keyrings" ]; then
+      if [ -x /usr/bin/gnome-keyring-daemon ]; then
+         eval $(/usr/bin/gnome-keyring-daemon --start --components=secrets 2>/dev/null)
+         export SSH_AUTH_SOCK
+      elif [ -x /usr/bin/ksecretd ]; then
+         /usr/bin/ksecretd >/dev/null 2>&1 &
+      fi
+   else
+      if [ -x /usr/bin/gnome-keyring-daemon ]; then
+         eval $(/usr/bin/gnome-keyring-daemon --start --components=secrets 2>/dev/null)
+         export SSH_AUTH_SOCK
+      elif [ -x /usr/bin/ksecretd ]; then
+         /usr/bin/ksecretd >/dev/null 2>&1 &
+      elif [ -x /usr/bin/kwalletd6 ]; then
+         /usr/bin/kwalletd6 >/dev/null 2>&1 &
+      elif [ -x /usr/bin/kwalletd5 ]; then
+         /usr/bin/kwalletd5 >/dev/null 2>&1 &
+      fi
+   fi
+fi
+
+# Early user customizations.
+if [ -x "${FVWM_USERDIR}/libexec/pre_start.sh" ]; then
+   . "${FVWM_USERDIR}/libexec/pre_start.sh"
+fi
+
+# Input method support: Wayland-native variables for GTK/Qt clients,
+# XMODIFIERS kept for Xwayland applications.
+if [ -x /usr/bin/fcitx5 ]; then
+   export GTK_IM_MODULE=fcitx
+   export QT_IM_MODULE=fcitx
+   export XMODIFIERS=@im=fcitx5
+   pgrep -x fcitx5 >/dev/null 2>&1 || /usr/bin/fcitx5 -d >/dev/null 2>&1 &
+elif [ -x /usr/bin/fcitx ]; then
+   export GTK_IM_MODULE=fcitx
+   export QT_IM_MODULE=fcitx
+   export XMODIFIERS=@im=fcitx
+   pgrep -x fcitx >/dev/null 2>&1 || /usr/bin/fcitx -d >/dev/null 2>&1 &
+elif [ -x /usr/bin/ibus-daemon ]; then
+   export GTK_IM_MODULE=ibus
+   export QT_IM_MODULE=ibus
+   export XMODIFIERS=@im=ibus
+   pgrep -x ibus-daemon >/dev/null 2>&1 || /usr/bin/ibus-daemon -d >/dev/null 2>&1 &
+fi
+
+# Wayland-friendly application defaults
+export MOZ_ENABLE_WAYLAND=1
+export _JAVA_AWT_WM_NONREPARENTING=1
+
+# Now exec labwc with NsCDE configuration. From labwc the rest of the
+# session is started via the autostart file.
+# Note: labwc 0.20 uses -c for a single config file and -C for a
+# config directory; the latter is what we want here.
+exec "$LABWC_BIN" -C "${WL_CONFDIR}" "$@"

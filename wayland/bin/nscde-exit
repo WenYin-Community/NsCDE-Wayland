@@ -1,0 +1,16 @@
+#!/bin/sh
+
+#
+# This file is a part of the NsCDE - Not so Common Desktop Environment
+# Licence: GPLv3
+#
+
+# CDE-style session exit dialog (SysActionDialog equivalent).
+
+CHOICE=$(printf 'Log out\nCancel' | wofi --dmenu --prompt "Exit NsCDE" --width 240 2>/dev/null)
+
+case "$CHOICE" in
+   "Log out")
+      labwc --exit
+      ;;
+esac
