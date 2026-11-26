@@ -265,6 +265,96 @@ static void run_shell(const char *command)
 		_exit(127);
 	}
 	log_msg("exec: %s", command);
+	if (getenv("NSCDE_POC_WAIT_EXEC") != NULL) {
+		int status;
+
+		waitpid(pid, &status, 0);
+	}
+}
+
+/* Split an "exec" command into argv (quotes and backslashes honoured). */
+static int split_command(const char *command, char **argv, int max)
+{
+	const char *p = command;
+	int argc = 0;
+
+	while (*p != '\0' && argc < max) {
+		char buf[2048];
+		size_t n = 0;
+
+		while (isspace((unsigned char)*p)) {
+			p++;
+		}
+		if (*p == '\0') {
+			break;
+		}
+		while (*p != '\0' && !isspace((unsigned char)*p)) {
+			if (*p == '\'' || *p == '"') {
+				char quote = *p++;
+
+				while (*p != '\0' && *p != quote) {
+					if (*p == '\\' && quote == '"' &&
+					    p[1] != '\0') {
+						p++;
+					}
+					if (n < sizeof(buf) - 1) {
+						buf[n++] = *p;
+					}
+					p++;
+				}
+				if (*p == quote) {
+					p++;
+				}
+			} else if (*p == '\\' && p[1] != '\0') {
+				p++;
+				if (n < sizeof(buf) - 1) {
+					buf[n++] = *p;
+				}
+				p++;
+			} else {
+				if (n < sizeof(buf) - 1) {
+					buf[n++] = *p;
+				}
+				p++;
+			}
+		}
+		buf[n] = '\0';
+		argv[argc++] = strdup(buf);
+	}
+	return argc;
+}
+
+/* Exec's "exec" form: no shell, execvp directly (fvwm semantics). */
+static void run_exec(const char *command)
+{
+	char *argv[64];
+	int argc = split_command(command, argv, 63);
+	pid_t pid;
+	int i;
+
+	if (argc <= 0) {
+		run_shell(command);
+		return;
+	}
+	argv[argc] = NULL;
+	log_msg("exec: %s", command);
+	pid = fork();
+	if (pid < 0) {
+		log_msg("fork() failed: %s", strerror(errno));
+	} else if (pid == 0) {
+		execvp(argv[0], argv);
+		fprintf(stderr, "compatd: execvp %s failed: %s\n", argv[0],
+			strerror(errno));
+		_exit(127);
+	}
+	if (getenv("NSCDE_POC_WAIT_EXEC") != NULL) {
+		int status;
+
+		waitpid(pid, &status, 0);
+	}
+	for (i = 0; i < argc; i++) {
+		free(argv[i]);
+	}
 }
 
 static int env_matches(const char *condition)
@@ -447,14 +537,16 @@ static void execute_command(const char *command)
 
 	if (strcasecmp(name, "Exec") == 0) {
 		char *cmd = args;
+
 		while (isspace((unsigned char)*cmd)) {
 			cmd++;
 		}
 		/* fvwm's "Exec exec ..." variant runs without a shell. */
 		if (strncasecmp(cmd, "exec ", 5) == 0) {
-			cmd += 5;
+			run_exec(cmd + 5);
+		} else {
+			run_shell(cmd);
 		}
-		run_shell(cmd);
 		return;
 	}
 	if (strcasecmp(name, "InfoStoreAdd") == 0) {
@@ -559,6 +651,10 @@ static void execute_command(const char *command)
 		return;
 	}
 
+	if (strncmp(name, "f_", 2) == 0) {
+		log_msg("fvwm user function unavailable: %s (ignored)", name);
+		return;
+	}
 	log_msg("unhandled command: %.120s", command);
 }
 
@@ -633,6 +729,16 @@ static void reap_children(void)
 
 		for (i = 0; i < nmodules; i++) {
 			if (modules[i].pid == pid) {
+				char *text;
+
+				/* The module may have queued frames right before
+				 * exiting (e.g. Exec followed by Quit); drain the
+				 * pipe before dropping it. */
+				while ((text = compat_read_text(
+				    modules[i].to_fvwm)) != NULL) {
+					handle_module_text(i, text);
+					free(text);
+				}
 				log_msg("module '%s' (pid %d) exited",
 					modules[i].alias, (int)pid);
 				remove_module(i);

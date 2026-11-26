@@ -251,3 +251,42 @@ Key F1: last='7Hello' → InfoStoreAdd p1_17.last=7Hello
 
 **剩余**：ED-9/ED-10（`f_DisplayURL` 等用户函数降级、`Exec` 语义固化）+
 ExecDialog gate → P1-18，随后 Phase 1 三脚本 gate 全部达成。
+
+## 10. P1-18 实施结果（2026-11-26，已完成 ✅）
+
+**实现**：
+
+- **`Exec` 语义固化**：`Exec exec …` 走 `execvp` 直执行（自实现
+  shlex 分词：单/双引号与反斜杠），`Exec …` 保持 `/bin/sh -c`；
+  修复 `argv` 缺 NULL 终止导致 execvp 偶发 `EFAULT`；子进程 exec
+  失败写明确日志；`NSCDE_POC_WAIT_EXEC` 测试钩子同步等待；
+- **fvwm 用户函数降级**：`f_*` 命令记录
+  `fvwm user function unavailable: <name> (ignored)`，不崩溃；
+- **退出丢帧修复**（compatd）：模块退出时先排空管道中的剩余命令帧
+  再移除实例（此前 `Exec` 后紧跟的 `Quit`/history 帧被丢弃）；
+- **ExecDialog gate**：五段综合验收（`compat/test/execdialog-gate.sh`）。
+
+**Gate 结果**：
+
+| 段 | 验证 | 结果 |
+|---|---|---|
+| 1 渲染 | unknown_lines=0、标题、TextField/两 CheckBox 像素校验 | ✅ |
+| 2 勾选 | Widget 2/3 点击 → `CheckBox N value=1` | ✅ |
+| 3 Exec | 键入命令 → Exec → `execvp` 执行（marker 文件）、history 追加、Quit | ✅ |
+| 4 历史 | 预置 2 条历史 → Up → `ChangeTitle 4 = 'oldcmd2'` + `ChangeMinValue 4 = 9999` | ✅ |
+| 5 帮助 | Help → `fvwm user function unavailable: f_DisplayURL`，不退出 | ✅ |
+
+`RESULT: ExecDialog gate passed (render, toggles, exec/history, Up, help fallback)`
+——连续 3 次运行稳定；全量回归十四项全绿。
+
+## 11. Phase 1 完成声明
+
+三个 gate 脚本全部达成：
+
+- **ActionForm**：P1-1/P1-2/P1-9 + p1-1/p1-2/p1-9 验收（解析/Init/交互）；
+- **InputForm**：`inputform-gate.sh`（渲染/TextField/OK/Dismiss/workaround）；
+- **ExecDialog**：`execdialog-gate.sh`（渲染/勾选/Exec/历史/帮助）。
+
+Phase 1 门槛「三脚本真实运行」完成。下一阶段（Phase 2）：正式接入 fvwm3
+`script.y`/`scanner.l` 解析器与全控件移植；39 脚本冒烟矩阵自 Phase 3 起
+建立。

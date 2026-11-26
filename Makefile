@@ -99,3 +99,4 @@ test-compat: compat
 	compat/test/p1-16-arithmetic.sh
 	compat/test/p1-17-expansion.sh
 	compat/test/inputform-gate.sh
+	compat/test/execdialog-gate.sh

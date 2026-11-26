@@ -627,4 +627,12 @@ labwc 源码并做 Phase 0 复测，**根因已定位：旧 `rc.xml.in` 把 `<de
   （infostore/ENV/gt 回退）、`ChangeMinValue/MaxValue`、Key 多 token
   无分隔拼接（LastString `7Hello`）；合成用例 marker 验证 Exec 展开
   （`xterm`）、Min/Max 钳制、多 token 键；新增 `p1-17-expansion.sh`，
-  十三项全绿。剩余：P1-18（用户函数降级 + ExecDialog gate）。
+  十三项全绿。
+- ✅ **P1-18 + Phase 1 完成（2026-11-26）**：`Exec exec` 自实现 shlex +
+  execvp 直执行（修复 argv 未 NULL 终止的 EFAULT、失败日志、
+  `NSCDE_POC_WAIT_EXEC` 等待钩子）、`f_*` 用户函数降级日志、模块退出
+  前排空管道剩余帧（修复 Exec 后 history/Quit 丢帧）；新增
+  `execdialog-gate.sh` 五段（渲染/勾选/Exec+历史+Quit/Up 导航/Help
+  降级），连续稳定、全量回归 **十四项全绿**。**Phase 1 三脚本
+  （ActionForm/InputForm/ExecDialog）门槛达成** → 进入 Phase 2
+  （bison/flex 解析器正式接入与全控件移植）。
