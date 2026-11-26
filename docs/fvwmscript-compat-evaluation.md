@@ -705,3 +705,13 @@ labwc 源码并做 Phase 0 复测，**根因已定位：旧 `rc.xml.in` 把 `<de
   PeriodicTasks 3 次，黄色图标像素 60）、**WSM**（`--applet-args
   "4 2 2"`，25 控件，不 Quit，按钮像素 384）三个**未修改的真实脚本**
   进程内嵌入；`make test-compat` 扩至 **21 项全绿**。
+- ✅ **P3-3（2026-11-26）**：**Loop/While 桥接完成**。Bloc 类型 15/16
+  此前只告警跳过；现按 fvwm3 语义翻译为源级 `Loop <var> <start> <end>
+  Do` / `While <lhs> <op> <rhs> Do` 块并递归展开子 Bloc，解释器
+  `exec_lines_block` 新增两种块执行：While **每轮重新求值条件**，Loop
+  把循环变量从 start 赋到 end（含端点）；两路解析器（生成/手写）
+  行为一致。验收 `compat/test/p3-3-loopwhile.sh`：While 计数到 3
+  （`WHILE-OK`）、Loop 累加 1+2+3=6（`LOOP-OK`），生成与手写解析器
+  路径均通过。同时补 `Gettext` 函数回退（无 catalog 时返回源串，
+  与 shim 一致）——WSM Init 的 While 循环真正执行后暴露该缺口。
+  `make test-compat` 扩至 **22 项全绿**。

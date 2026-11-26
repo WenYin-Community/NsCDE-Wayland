@@ -1,0 +1,54 @@
+#
+# P3-3 Loop/While bridging test script.
+#
+WindowTitle {Loop While Test}
+WindowSize 200 80
+Colorset 22
+
+Init
+Begin
+   Set $w = 0
+   While $w < 3 Do
+   Begin
+      Set $w = (Add $w 1)
+   End
+   If $w == 3 Then
+      ChangeTitle 2 {WHILE-OK}
+   Else
+      ChangeTitle 2 {WHILE-FAIL}
+
+   Set $l = 0
+   Loop $i 1 3 Do
+   Begin
+      Set $l = (Add $l $i)
+   End
+   If $l == 6 Then
+      ChangeTitle 3 {LOOP-OK}
+   Else
+      ChangeTitle 3 {LOOP-FAIL}
+End
+
+Widget 1
+   Property
+   Position 0 0
+   Size 200 80
+   Type Rectangle
+End
+
+Widget 2
+   Property
+   Position 10 10
+   Size 180 20
+   Type ItemDraw
+   Flags NoReliefString Left
+   Title {}
+End
+
+Widget 3
+   Property
+   Position 10 40
+   Size 180 20
+   Type ItemDraw
+   Flags NoReliefString Left
+   Title {}
+End

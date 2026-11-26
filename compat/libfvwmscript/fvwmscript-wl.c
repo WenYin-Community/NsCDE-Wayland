@@ -2681,6 +2681,9 @@ static char *eval_function(struct state *s, const char *inner)
 
 		snprintf(value, sizeof(value), "%d", w != NULL ? w->value : 0);
 		result = strdup(value);
+	} else if (strcasecmp(name, "Gettext") == 0 && nargs >= 1) {
+		/* No catalog yet: return the source string (shim FGettext). */
+		result = eval_expr(s, args[0]);
 	} else if (strcasecmp(name, "GetOutput") == 0 && nargs >= 3) {
 		char *cmd = eval_expr(s, args[0]);
 		char *line_s = eval_expr(s, args[1]);
@@ -3299,6 +3302,68 @@ static void exec_lines_block(struct state *s, char **lines, int nlines,
 		    strcasecmp(line, "End") == 0 ||
 		    strcasecmp(line, "Else") == 0) {
 			i++;
+			continue;
+		}
+		if (strncasecmp(line, "While ", 6) == 0 &&
+		    i + 1 < end && strcasecmp(lines[i + 1], "Begin") == 0) {
+			char cond[1024];
+			size_t clen;
+			int body_end = find_matching_end(lines, i + 1, end);
+			int guard = 0;
+
+			snprintf(cond, sizeof(cond), "%s", line + 6);
+			clen = strlen(cond);
+			if (clen >= 3 &&
+			    strcasecmp(cond + clen - 3, " Do") == 0) {
+				cond[clen - 3] = '\0';
+			}
+			while (guard++ < 100000 && eval_condition(s, cond)) {
+				exec_lines_block(s, lines, nlines, i + 2,
+					body_end);
+				if (!s->running) {
+					break;
+				}
+			}
+			i = body_end + 1;
+			continue;
+		}
+		if (strncasecmp(line, "Loop ", 5) == 0 &&
+		    i + 1 < end && strcasecmp(lines[i + 1], "Begin") == 0) {
+			char *args[5];
+			int nargs = split_args(line + 5, args, 5);
+			int body_end = find_matching_end(lines, i + 1, end);
+			int guard = 0;
+			int k;
+
+			if (nargs >= 3) {
+				const char *vname = args[0];
+				int first = eval_int(s, args[1]);
+				int last = eval_int(s, args[2]);
+				int value;
+
+				if (vname[0] == '$') {
+					vname++;
+				}
+				for (value = first;
+				    value <= last && guard++ < 100000;
+				    value++) {
+					char val[32];
+
+					snprintf(val, sizeof(val), "%d",
+						value);
+					script_var_set(&s->script, vname,
+						val);
+					exec_lines_block(s, lines, nlines,
+						i + 2, body_end);
+					if (!s->running) {
+						break;
+					}
+				}
+			}
+			for (k = 0; k < nargs; k++) {
+				free(args[k]);
+			}
+			i = body_end + 1;
 			continue;
 		}
 		if (strncasecmp(line, "If", 2) == 0 &&
@@ -4387,10 +4452,77 @@ static void repr_bloc_to_lines(const Bloc *bloc, char ***lines, int *n,
 			repr_free(&rhs);
 			break;
 		}
-		case 15:
-		case 16:
-			log_msg("fvwm parser: Loop/While not bridged yet");
+		case 15: { /* Loop var start end Do */
+			struct repr_buf var;
+			struct repr_buf start;
+			struct repr_buf end;
+			int pos = 0;
+
+			repr_init(&var);
+			repr_init(&start);
+			repr_init(&end);
+			repr_one_arg(in->TabArg, in->NbArg - 1, &pos, &var);
+			repr_one_arg(in->TabArg, in->NbArg - 1, &pos, &start);
+			repr_one_arg(in->TabArg, in->NbArg - 1, &pos, &end);
+			repr_add(&b, "Loop ");
+			repr_add(&b, var.data);
+			repr_add(&b, " ");
+			repr_add(&b, start.data);
+			repr_add(&b, " ");
+			repr_add(&b, end.data);
+			repr_add(&b, " Do");
+			repr_free(&var);
+			repr_free(&start);
+			repr_free(&end);
+			add_line(lines, n, cap, b.data);
+			add_line(lines, n, cap, "Begin");
+			repr_bloc_to_lines(
+				(const Bloc *)in->TabArg[in->NbArg - 1],
+				lines, n, cap, depth + 1);
+			add_line(lines, n, cap, "End");
 			break;
+		}
+		case 16: { /* While lhs compare rhs Do */
+			int cond_n = in->NbArg - 1;
+			int pos = 0;
+			struct repr_buf lhs;
+			struct repr_buf rhs;
+			const char *op = "==";
+			int op_id;
+
+			repr_init(&lhs);
+			repr_init(&rhs);
+			repr_one_arg(in->TabArg, cond_n, &pos, &lhs);
+			op_id = pos < cond_n ?
+				(int)(in->TabArg[pos] + 250000) : 3;
+			pos++;
+			repr_one_arg(in->TabArg, cond_n, &pos, &rhs);
+			{
+				static const char *ops[] = {
+					NULL, "<", "<=", "==", ">=", ">", "<>"
+				};
+
+				if (op_id >= 1 && op_id <= 6) {
+					op = ops[op_id];
+				}
+			}
+			repr_add(&b, "While ");
+			repr_add(&b, lhs.data);
+			repr_add(&b, " ");
+			repr_add(&b, op);
+			repr_add(&b, " ");
+			repr_add(&b, rhs.data);
+			repr_add(&b, " Do");
+			repr_free(&lhs);
+			repr_free(&rhs);
+			add_line(lines, n, cap, b.data);
+			add_line(lines, n, cap, "Begin");
+			repr_bloc_to_lines(
+				(const Bloc *)in->TabArg[in->NbArg - 1],
+				lines, n, cap, depth + 1);
+			add_line(lines, n, cap, "End");
+			break;
+		}
 		case 17:
 			repr_add(&b, "WarpPointer ");
 			repr_arg_sequence_sep(in->TabArg, in->NbArg, 0, &b);
