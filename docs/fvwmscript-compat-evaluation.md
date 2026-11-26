@@ -812,3 +812,14 @@ labwc 源码并做 Phase 0 复测，**根因已定位：旧 `rc.xml.in` 把 `<de
   marker、截图托盘红色像素 256。`make test-compat` 扩至 **29 项全绿**。
   已记录限制：检测到外部 watcher 时仅打日志降级（会话内由我们 own
   name）。
+- ✅ **P4-5（2026-11-26）**：**每桌面壁纸**。新增
+  `compat/tools/wallpaper.c`（`nscde-wallpaper`）：wlr-layer-shell
+  BACKGROUND 层全屏 surface（anchor 四边、exclusive -1），监听
+  ext-workspace 的 active workspace，变化时切换图片（`--map N:PATH`
+  或 `--dir DIR` 的 `deskN.png`）；PNG 按 cover 比例缩放居中，日志按
+  实际切换去重。**踩坑**：ext-workspace group listener 的每个事件回调
+  都必须非 NULL，libwayland 对 NULL 回调直接 abort（`LISTENER ... is
+  NULL`）。验收 `compat/test/p4-5-wallpaper.sh`：生成红（desk 0）/
+  蓝（desk 2）1280×720 图，wsprobe 激活索引 2 后截图中心像素
+  `(200,30,30) → (30,30,200)`，日志 `desk 0 -> red` / `desk 2 -> blue`。
+  `make test-compat` 扩至 **30 项全绿**。

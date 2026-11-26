@@ -42,6 +42,8 @@
 - `compat/tools/wsprobe.c`：ext-workspace-v1 C 客户端（事件桥首块代码）；
 - `compat/tools/wlwindow.c`：最小 xdg-shell 测试窗口（窗口列表验收用）；
 - `compat/tools/sniitem.c`：最小 StatusNotifierItem（托盘验收用）；
+- `compat/tools/wallpaper.c`：每桌面壁纸客户端（layer-shell 背景 +
+  ext-workspace 切换，`--map N:PATH`/`--dir`）；
 - `compat/test/phase0.sh`：headless labwc 端到端验收。
 
 参考源码树：`/home/zemi/MyWork/fvwm3`（模块协议）、`/home/zemi/MyWork/labwc`
@@ -67,7 +69,7 @@
 ```sh
 make                                      # 模板替换 → build/
 make compat                               # 兼容层：meson + ninja
-make test-compat                          # 全量验收（29 项，headless labwc）
+make test-compat                          # 全量验收（30 项，headless labwc）
 make install DESTDIR=/tmp/nscde-stage     # 分阶段安装
 ```
 
