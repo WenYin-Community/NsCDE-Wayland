@@ -352,3 +352,40 @@ icon: loaded 'NsCDE/Question.xpm' 20x22 (xpm fallback)  ← 强制回退
 **剩余（按计划）**：SendSignal/Quit/Key（P1-9）、ItemDraw 图标+文字混排
 细节（本步已实现基础布局，P1-5 补对齐/裁剪）、InputForm/ExecDialog。
 
+## 12. P1-9 实施结果（2026-11-26，已完成 ✅）
+
+**实现**（事件与退出语义，照 fvwm3 `Instructions.c`/`FvwmScript.c`）：
+
+- **事件体解释化**：控件的每个 `Case` 现在保留完整语句行（`event_case.lines`），
+  点击/信号时由通用解释器 `exec_lines_block` 执行（与 Init 共用），
+  不再只回发 Do；
+- **Do**：表达式求值后作为 FVWM 命令回发 compatd（保留 `Do $Action1` 语义）；
+- **SendSignal**：`SendSignal <widget> <msg>` → `dispatch_signal()` 查找目标
+  控件并执行其对应信号号的 case（fvwm3 `SendSign` + `SendMsg`）；
+- **Quit**：等价 `exit(0)`（fvwm3 为 `exit(0)`）——置 `running=0`，
+  执行器立即停止，主循环退出、模块进程结束；
+- **Key**：`Key <keysym> <mods> <widget> <signal> {text}` 注册绑定
+  （A=任意、N/C/S/M 组合）；按键命中后设置 `LastString` 并向目标控件投递
+  信号（fvwm3 `CheckBinding` + `SendMsgAndString` 语义）；`GetLastString()`
+  函数可读该值；
+- **键盘输入**：wl_seat 增加 keyboard、xkbcommon 键位映射（服务端 keymap
+  优先）、modifiers 状态跟踪；
+- **测试钩子**：`NSCDE_POC_AUTOCLICK_ID=<widget>`（点击指定控件）与
+  `NSCDE_POC_AUTOKEY=<keysym>`（模拟按键），驱动真实分发路径。
+
+**实测证据**（ActionForm，args `Nop OK Cancel Demo Nop Nop`）：
+
+| 交互 | 日志链 | 结果 |
+|---|---|---|
+| 点击 OK (widget 4) | `dispatch widget 4 signal -1` → `SendSignal 4 1` → `dispatch widget 4 signal 1` → `Do -> Nop` → `Quit: exiting script` | 模块退出 ✅ |
+| 点击 Cancel (widget 5) | `SendSignal 5 1` → `dispatch widget 5 signal 1` → `Quit: exiting script` | 模块退出 ✅ |
+| 按 Escape | `autotrigger: key Escape (0xff1b)` → `dispatch widget 5 signal 1` → Quit | 模块退出 ✅ |
+| 按 Return | `dispatch widget 4 signal 1` → `Do -> Nop`（无 Quit） | 模块保持运行 ✅ |
+
+- 六项验收全绿：`phase 0`、`p1-1`、`p1-2`、`p1-6`、`p1-8`、`p1-9`
+  （`make test-compat`）。
+
+**剩余（按计划）**：ItemDraw 图标+文字对齐/裁剪细节（P1-5）；
+Phase 1 gate 的 InputForm / ExecDialog（需 TextField 控件、
+`GetValue`/`SendToScript` 等）。
+

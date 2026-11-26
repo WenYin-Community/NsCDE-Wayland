@@ -20,6 +20,7 @@
 
 #include <cairo/cairo.h>
 #include <gdk-pixbuf/gdk-pixbuf.h>
+#include <xkbcommon/xkbcommon.h>
 #include <ctype.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -47,6 +48,7 @@
 #define MAX_VARS 64
 #define MAX_TABARGS 16
 #define MAX_ICON_CACHE 16
+#define MAX_KEY_BINDINGS 32
 
 struct colorset {
 	int defined;
@@ -85,10 +87,27 @@ enum text_align {
 
 struct event_case {
 	int signal; /* -1 = SingleClic, -2 = DoubleClic, > 0 numeric */
-	int statements; /* non-Do instructions (execution: P1-4) */
+	int statements; /* non-Do instruction count (dump only) */
 	char commands[MAX_CASE_COMMANDS][COMMAND_MAX]; /* raw Do bodies */
 	int ncommands;
+	char **lines; /* full statement lines, executed on dispatch */
+	int nlines;
+	int cap_lines;
 };
+
+struct key_binding {
+	unsigned int keysym;
+	unsigned int mods; /* MOD_* flags */
+	int widget_id;
+	int signal;
+	char last_string[256];
+};
+
+#define MOD_ANY 1u
+#define MOD_NONE 2u
+#define MOD_CTRL 4u
+#define MOD_SHIFT 8u
+#define MOD_ALT 16u
 
 struct widget {
 	int id;
@@ -131,6 +150,9 @@ struct script {
 	struct script_var vars[MAX_VARS];
 	int nvars;
 	char *tabarg[MAX_TABARGS]; /* script arguments, 1-based like FvwmScript */
+	struct key_binding keys[MAX_KEY_BINDINGS];
+	int nkeys;
+	char last_string[256];
 };
 
 struct icon_entry {
@@ -148,6 +170,7 @@ struct state {
 	struct xdg_wm_base *wm_base;
 	struct wl_seat *seat;
 	struct wl_pointer *pointer;
+	struct wl_keyboard *keyboard;
 
 	struct wl_surface *surface;
 	struct xdg_surface *xdg_surface;
@@ -179,8 +202,15 @@ struct state {
 	struct icon_entry icons[MAX_ICON_CACHE];
 	int n_icons;
 
+	/* keyboard */
+	struct xkb_context *xkb_context;
+	struct xkb_keymap *xkb_keymap;
+	struct xkb_state *xkb_state;
+
 	/* autotrigger (headless tests) */
 	int autotrigger_ms;
+	int autowidget_id; /* -1 = first widget */
+	char autokey[64];
 	long started_ms;
 };
 
@@ -377,6 +407,17 @@ static void add_case_command(struct event_case *c, const char *command)
 	}
 	snprintf(c->commands[c->ncommands], COMMAND_MAX, "%s", t);
 	c->ncommands++;
+}
+
+static void add_event_line(struct event_case *c, const char *line)
+{
+	if (c->nlines >= c->cap_lines) {
+		int cap = c->cap_lines == 0 ? 16 : c->cap_lines * 2;
+
+		c->lines = realloc(c->lines, (size_t)cap * sizeof(char *));
+		c->cap_lines = cap;
+	}
+	c->lines[c->nlines++] = strdup(line);
 }
 
 static void add_init_line(struct script *sc, const char *line)
@@ -604,11 +645,18 @@ static void parse_script(const char *path, struct script *sc)
 				case_depth = 0;
 			} else if (strcasecmp(p, "Begin") == 0) {
 				if (current_case >= 0) {
+					add_event_line(
+						&w->cases[current_case], p);
 					case_depth++;
 				}
 			} else if (strcasecmp(p, "End") == 0) {
 				if (case_depth > 0) {
 					case_depth--;
+					if (current_case >= 0) {
+						add_event_line(
+							&w->cases[current_case],
+							p);
+					}
 				} else {
 					sec = SEC_TOP;
 					widget_index = -1;
@@ -617,6 +665,7 @@ static void parse_script(const char *path, struct script *sc)
 			} else if (current_case >= 0) {
 				struct event_case *c = &w->cases[current_case];
 
+				add_event_line(c, p);
 				if (strncasecmp(p, "Do", 2) == 0 &&
 				    (isspace((unsigned char)p[2]) ||
 				    p[2] == '{')) {
@@ -714,8 +763,8 @@ static void dump_parse(const struct script *sc)
 			int k;
 
 			log_msg("dump:   widget %d signal=%d "
-				"statements=%d do=%d", w->id, c->signal,
-				c->statements, c->ncommands);
+				"lines=%d do=%d", w->id, c->signal,
+				c->nlines, c->ncommands);
 			for (k = 0; k < c->ncommands; k++) {
 				log_msg("dump:     widget %d signal=%d "
 					"do: %s", w->id, c->signal,
@@ -1541,7 +1590,10 @@ static struct widget *widget_by_id(struct state *s, int id)
 	return NULL;
 }
 
-static void send_case_commands(struct state *s, struct widget *w, int signal)
+static void exec_lines_block(struct state *s, char **lines, int nlines,
+	int start, int end);
+
+static void dispatch_signal(struct state *s, struct widget *w, int signal)
 {
 	struct event_case *c = NULL;
 	int i;
@@ -1556,34 +1608,78 @@ static void send_case_commands(struct state *s, struct widget *w, int signal)
 		log_msg("widget %d: no case for signal %d", w->id, signal);
 		return;
 	}
-	if (c->statements > 0) {
-		log_msg("widget %d signal %d: %d non-Do statement(s) not "
-			"executed yet (P1-4)", w->id, signal, c->statements);
+	log_msg("dispatch widget %d signal %d (%d line(s))", w->id, signal,
+		c->nlines);
+	if (c->nlines > 0) {
+		exec_lines_block(s, c->lines, c->nlines, 0, c->nlines);
 	}
-	for (i = 0; i < c->ncommands; i++) {
-		const char *command = c->commands[i];
-		char *resolved;
-		char *send = (char *)command;
+}
 
-		if (*command == '$') {
-			resolved = eval_expr(s, command);
-			send = resolved;
-			if (resolved == NULL || *resolved == '\0') {
-				log_msg("widget %d signal %d: empty "
-					"variable command %s", w->id, signal,
-					command);
-				free(resolved);
-				continue;
-			}
+/* Returns 1 when the modifiers of the binding match the current state. */
+static int mods_match(struct state *s, unsigned int mods)
+{
+	int ctrl = 0;
+	int shift = 0;
+	int alt = 0;
+
+	if (mods & MOD_ANY) {
+		return 1;
+	}
+	if (s->xkb_state != NULL) {
+		ctrl = xkb_state_mod_name_is_active(s->xkb_state,
+			XKB_MOD_NAME_CTRL, XKB_STATE_MODS_EFFECTIVE) > 0;
+		shift = xkb_state_mod_name_is_active(s->xkb_state,
+			XKB_MOD_NAME_SHIFT, XKB_STATE_MODS_EFFECTIVE) > 0;
+		alt = xkb_state_mod_name_is_active(s->xkb_state,
+			XKB_MOD_NAME_ALT, XKB_STATE_MODS_EFFECTIVE) > 0;
+	}
+	if (mods & MOD_NONE) {
+		return !ctrl && !shift && !alt;
+	}
+	if (mods & MOD_CTRL) {
+		if (!ctrl) {
+			return 0;
 		}
-		log_msg("widget %d signal %d -> %s", w->id, signal, send);
-		if (compat_send_text(s->to_fvwm, send,
-		    s->window_context) < 0) {
-			log_msg("cannot write to compatd");
+	} else if (ctrl) {
+		return 0;
+	}
+	if (mods & MOD_SHIFT) {
+		if (!shift) {
+			return 0;
 		}
-		if (send != command) {
-			free(send);
+	} else if (shift) {
+		return 0;
+	}
+	if (mods & MOD_ALT) {
+		if (!alt) {
+			return 0;
 		}
+	} else if (alt) {
+		return 0;
+	}
+	return 1;
+}
+
+static void dispatch_key(struct state *s, unsigned int keysym)
+{
+	int i;
+
+	for (i = 0; i < s->script.nkeys; i++) {
+		struct key_binding *b = &s->script.keys[i];
+		struct widget *w;
+
+		if (b->keysym != keysym || !mods_match(s, b->mods)) {
+			continue;
+		}
+		snprintf(s->script.last_string,
+			sizeof(s->script.last_string), "%s", b->last_string);
+		log_msg("key 0x%x -> widget %d signal %d (last='%s')",
+			keysym, b->widget_id, b->signal, b->last_string);
+		w = widget_by_id(s, b->widget_id);
+		if (w != NULL) {
+			dispatch_signal(s, w, b->signal);
+		}
+		return;
 	}
 }
 
@@ -1802,6 +1898,8 @@ static char *eval_function(struct state *s, const char *inner)
 		} else {
 			result = strdup("");
 		}
+	} else if (strcasecmp(name, "GetLastString") == 0) {
+		result = strdup(s->script.last_string);
 	} else if (strcasecmp(name, "GetOutput") == 0 && nargs >= 3) {
 		char *cmd = eval_expr(s, args[0]);
 		char *line_s = eval_expr(s, args[1]);
@@ -2087,7 +2185,10 @@ static int eval_condition(struct state *s, const char *cond)
 	return result;
 }
 
-static void exec_init_statement(struct state *s, const char *line)
+static void dispatch_signal(struct state *s, struct widget *w, int signal);
+static void dispatch_key(struct state *s, unsigned int keysym);
+
+static void exec_script_statement(struct state *s, const char *line)
 {
 	struct script *sc = &s->script;
 	const char *p = line;
@@ -2097,6 +2198,93 @@ static void exec_init_statement(struct state *s, const char *line)
 	int nargs;
 	int i;
 
+	if (strncasecmp(p, "Do", 2) == 0 &&
+	    (isspace((unsigned char)p[2]) || p[2] == '{')) {
+		char *command = eval_expr(s, trim((char *)p + 2));
+
+		if (command != NULL && *command != '\0') {
+			log_msg("Do -> %s", command);
+			if (compat_send_text(s->to_fvwm, command,
+			    s->window_context) < 0) {
+				log_msg("cannot write to compatd");
+			}
+		}
+		free(command);
+		return;
+	}
+	if (strcasecmp(p, "Quit") == 0) {
+		log_msg("Quit: exiting script");
+		s->running = 0;
+		return;
+	}
+	if (strncasecmp(p, "SendSignal", 10) == 0 &&
+	    isspace((unsigned char)p[10])) {
+		char *args[4];
+		int nargs = split_args(trim((char *)p + 10), args, 4);
+		int widget_id = nargs >= 1 ? eval_int(s, args[0]) : -1;
+		int sig = nargs >= 2 ? eval_int(s, args[1]) : -1;
+		struct widget *target = widget_by_id(s, widget_id);
+		int k;
+
+		if (target != NULL) {
+			log_msg("SendSignal %d %d", widget_id, sig);
+			dispatch_signal(s, target, sig);
+		}
+		for (k = 0; k < nargs; k++) {
+			free(args[k]);
+		}
+		return;
+	}
+	if (strncasecmp(p, "Key", 3) == 0 &&
+	    isspace((unsigned char)p[3])) {
+		char *args[8];
+		int nargs = split_args(trim((char *)p + 3), args, 8);
+		struct key_binding *b;
+		unsigned int mods = 0;
+		int k;
+
+		if (nargs >= 4 && s->script.nkeys < MAX_KEY_BINDINGS) {
+			b = &s->script.keys[s->script.nkeys];
+			memset(b, 0, sizeof(*b));
+			b->keysym = xkb_keysym_from_name(args[0],
+				XKB_KEYSYM_NO_FLAGS);
+			{
+				const char *m = args[1];
+
+				if (strcmp(m, "A") == 0) {
+					mods |= MOD_ANY;
+				} else {
+					if (strchr(m, 'N') != NULL) {
+						mods |= MOD_NONE;
+					}
+					if (strchr(m, 'C') != NULL) {
+						mods |= MOD_CTRL;
+					}
+					if (strchr(m, 'S') != NULL) {
+						mods |= MOD_SHIFT;
+					}
+					if (strchr(m, 'M') != NULL ||
+					    strchr(m, 'A') != NULL) {
+						mods |= MOD_ALT;
+					}
+				}
+			}
+			b->mods = mods;
+			b->widget_id = eval_int(s, args[2]);
+			b->signal = eval_int(s, args[3]);
+			if (nargs >= 5) {
+				eval_copy(s, args[4], b->last_string,
+					sizeof(b->last_string));
+			}
+			s->script.nkeys++;
+			log_msg("Key %s mods=%u -> widget %d signal %d",
+				args[0], mods, b->widget_id, b->signal);
+		}
+		for (k = 0; k < nargs; k++) {
+			free(args[k]);
+		}
+		return;
+	}
 	if (strncasecmp(p, "Set", 3) == 0 && isspace((unsigned char)p[3])) {
 		char var[64];
 		size_t vn = 0;
@@ -2205,13 +2393,7 @@ static void exec_init_statement(struct state *s, const char *line)
 			eval_copy(s, args[1], w->icon, sizeof(w->icon));
 		}
 	} else if (strcasecmp(name, "WarpPointer") == 0) {
-		log_msg("init: WarpPointer deferred (Wayland has no global warp)");
-	} else if (strcasecmp(name, "Key") == 0) {
-		log_msg("init: Key binding deferred (P1-9)");
-	} else if (strcasecmp(name, "SendSignal") == 0) {
-		log_msg("init: SendSignal deferred (P1-9)");
-	} else if (strcasecmp(name, "Quit") == 0) {
-		log_msg("init: Quit deferred");
+		log_msg("WarpPointer deferred (Wayland has no global warp)");
 	} else {
 		log_msg("init: unhandled instruction: %.100s", line);
 	}
@@ -2220,16 +2402,15 @@ static void exec_init_statement(struct state *s, const char *line)
 	}
 }
 
-static int find_matching_end(const struct script *sc, int begin_index,
-	int end)
+static int find_matching_end(char **lines, int begin_index, int end)
 {
 	int depth = 0;
 	int i;
 
 	for (i = begin_index; i < end; i++) {
-		if (strcasecmp(sc->init_lines[i], "Begin") == 0) {
+		if (strcasecmp(lines[i], "Begin") == 0) {
 			depth++;
-		} else if (strcasecmp(sc->init_lines[i], "End") == 0) {
+		} else if (strcasecmp(lines[i], "End") == 0) {
 			depth--;
 			if (depth == 0) {
 				return i;
@@ -2239,13 +2420,13 @@ static int find_matching_end(const struct script *sc, int begin_index,
 	return end - 1;
 }
 
-static void exec_init_block(struct state *s, int start, int end)
+static void exec_lines_block(struct state *s, char **lines, int nlines,
+	int start, int end)
 {
-	struct script *sc = &s->script;
 	int i = start;
 
 	while (i < end) {
-		const char *line = sc->init_lines[i];
+		const char *line = lines[i];
 
 		if (strcasecmp(line, "Begin") == 0 ||
 		    strcasecmp(line, "End") == 0 ||
@@ -2269,34 +2450,40 @@ static void exec_init_block(struct state *s, int start, int end)
 			truth = eval_condition(s, trim(cond));
 			body_end = i;
 			if (i + 1 < end &&
-			    strcasecmp(sc->init_lines[i + 1], "Begin") == 0) {
-				body_end = find_matching_end(sc, i + 1, end);
+			    strcasecmp(lines[i + 1], "Begin") == 0) {
+				body_end = find_matching_end(lines, i + 1,
+					end);
 				if (body_end + 1 < end &&
-				    strcasecmp(sc->init_lines[body_end + 1],
+				    strcasecmp(lines[body_end + 1],
 				    "Else") == 0) {
 					if (body_end + 2 < end &&
 					    strcasecmp(
-					    sc->init_lines[body_end + 2],
+					    lines[body_end + 2],
 					    "Begin") == 0) {
 						else_end = find_matching_end(
-							sc, body_end + 2, end);
+							lines, body_end + 2,
+							end);
 					}
 				}
 			}
 			if (truth) {
 				if (body_end > i + 2) {
-					exec_init_block(s, i + 2, body_end);
+					exec_lines_block(s, lines, nlines,
+						i + 2, body_end);
 				}
 			} else if (else_end > 0) {
 				if (else_end > body_end + 3) {
-					exec_init_block(s, body_end + 3,
-						else_end);
+					exec_lines_block(s, lines, nlines,
+						body_end + 3, else_end);
 				}
 			}
 			i = (else_end > 0 ? else_end : body_end) + 1;
 			continue;
 		}
-		exec_init_statement(s, line);
+		exec_script_statement(s, line);
+		if (!s->running) {
+			return;
+		}
 		i++;
 	}
 }
@@ -2308,7 +2495,8 @@ static void execute_init(struct state *s)
 	}
 	log_msg("init: executing %d statement line(s)",
 		s->script.ninit_lines);
-	exec_init_block(s, 0, s->script.ninit_lines);
+	exec_lines_block(s, s->script.init_lines, s->script.ninit_lines, 0,
+		s->script.ninit_lines);
 	log_msg("init: done, %d variable(s)", s->script.nvars);
 }
 
@@ -2485,7 +2673,7 @@ static void pointer_button(void *data, struct wl_pointer *pointer,
 		if (pressed_id >= 0) {
 			w = widget_by_id(s, pressed_id);
 			if (w != NULL) {
-				send_case_commands(s, w, -1);
+				dispatch_signal(s, w, -1);
 			}
 		}
 	}
@@ -2545,6 +2733,119 @@ static const struct wl_pointer_listener pointer_listener = {
 	.axis_discrete = pointer_axis_discrete,
 };
 
+/* --- keyboard --------------------------------------------------------- */
+
+static void keyboard_keymap(void *data, struct wl_keyboard *keyboard,
+	uint32_t format, int32_t fd, uint32_t size)
+{
+	struct state *s = data;
+
+	(void)keyboard;
+	if (format == WL_KEYBOARD_KEYMAP_FORMAT_XKB_V1 &&
+	    s->xkb_context != NULL && size > 0) {
+		char *map = mmap(NULL, size, PROT_READ, MAP_PRIVATE, fd, 0);
+
+		if (map != MAP_FAILED) {
+			struct xkb_keymap *keymap = xkb_keymap_new_from_string(
+				s->xkb_context, map,
+				XKB_KEYMAP_FORMAT_TEXT_V1,
+				XKB_KEYMAP_COMPILE_NO_FLAGS);
+
+			munmap(map, size);
+			if (keymap != NULL) {
+				struct xkb_state *xstate = xkb_state_new(
+					keymap);
+
+				if (xstate != NULL) {
+					if (s->xkb_state != NULL) {
+						xkb_state_unref(s->xkb_state);
+					}
+					if (s->xkb_keymap != NULL) {
+						xkb_keymap_unref(s->xkb_keymap);
+					}
+					s->xkb_keymap = keymap;
+					s->xkb_state = xstate;
+				} else {
+					xkb_keymap_unref(keymap);
+				}
+			}
+		}
+	}
+	close(fd);
+}
+
+static void keyboard_enter(void *data, struct wl_keyboard *keyboard,
+	uint32_t serial, struct wl_surface *surface, struct wl_array *keys)
+{
+	(void)data;
+	(void)keyboard;
+	(void)serial;
+	(void)surface;
+	(void)keys;
+}
+
+static void keyboard_leave(void *data, struct wl_keyboard *keyboard,
+	uint32_t serial, struct wl_surface *surface)
+{
+	(void)data;
+	(void)keyboard;
+	(void)serial;
+	(void)surface;
+}
+
+static void keyboard_key(void *data, struct wl_keyboard *keyboard,
+	uint32_t serial, uint32_t time, uint32_t key, uint32_t key_state)
+{
+	struct state *s = data;
+
+	(void)keyboard;
+	(void)serial;
+	(void)time;
+	if (key_state != WL_KEYBOARD_KEY_STATE_PRESSED) {
+		return;
+	}
+	if (s->xkb_state != NULL) {
+		xkb_keysym_t sym = xkb_state_key_get_one_sym(s->xkb_state,
+			key + 8);
+
+		if (sym != XKB_KEY_NoSymbol) {
+			dispatch_key(s, sym);
+		}
+	}
+}
+
+static void keyboard_modifiers(void *data, struct wl_keyboard *keyboard,
+	uint32_t serial, uint32_t depressed, uint32_t latched,
+	uint32_t locked, uint32_t group)
+{
+	struct state *s = data;
+
+	(void)keyboard;
+	(void)serial;
+	if (s->xkb_state != NULL) {
+		xkb_state_update_mask(s->xkb_state, depressed, latched,
+			locked, 0, 0, group);
+	}
+}
+
+static void keyboard_repeat_info(void *data, struct wl_keyboard *keyboard,
+	int32_t rate, int32_t delay)
+{
+	(void)data;
+	(void)keyboard;
+	(void)rate;
+	(void)delay;
+}
+
+static const struct wl_keyboard_listener keyboard_listener = {
+	.keymap = keyboard_keymap,
+	.enter = keyboard_enter,
+	.leave = keyboard_leave,
+	.key = keyboard_key,
+	.modifiers = keyboard_modifiers,
+	.repeat_info = keyboard_repeat_info,
+};
+
 static void seat_capabilities(void *data, struct wl_seat *seat, uint32_t caps)
 {
 	struct state *s = data;
@@ -2556,6 +2857,14 @@ static void seat_capabilities(void *data, struct wl_seat *seat, uint32_t caps)
 	    s->pointer != NULL) {
 		wl_pointer_destroy(s->pointer);
 		s->pointer = NULL;
+	}
+	if ((caps & WL_SEAT_CAPABILITY_KEYBOARD) && s->keyboard == NULL) {
+		s->keyboard = wl_seat_get_keyboard(seat);
+		wl_keyboard_add_listener(s->keyboard, &keyboard_listener, s);
+	} else if (!(caps & WL_SEAT_CAPABILITY_KEYBOARD) &&
+	    s->keyboard != NULL) {
+		wl_keyboard_destroy(s->keyboard);
+		s->keyboard = NULL;
 	}
 }
 
@@ -2677,6 +2986,14 @@ static int wayland_init(struct state *s)
 		log_msg("cannot connect to Wayland display");
 		return -1;
 	}
+	s->xkb_context = xkb_context_new(XKB_CONTEXT_NO_FLAGS);
+	if (s->xkb_context != NULL) {
+		s->xkb_keymap = xkb_keymap_new_from_names(s->xkb_context,
+			NULL, XKB_KEYMAP_COMPILE_NO_FLAGS);
+		if (s->xkb_keymap != NULL) {
+			s->xkb_state = xkb_state_new(s->xkb_keymap);
+		}
+	}
 	s->registry = wl_display_get_registry(s->display);
 	wl_registry_add_listener(s->registry, &registry_listener, s);
 	if (wl_display_roundtrip(s->display) < 0) {
@@ -2790,11 +3107,21 @@ int main(int argc, char **argv)
 
 	{
 		const char *auto_click = getenv("NSCDE_POC_AUTOCLICK");
+		const char *auto_key = getenv("NSCDE_POC_AUTOKEY");
+		const char *auto_id = getenv("NSCDE_POC_AUTOCLICK_ID");
+
+		s.autowidget_id = auto_id != NULL ? atoi(auto_id) : -1;
+		if (auto_key != NULL) {
+			snprintf(s.autokey, sizeof(s.autokey), "%s",
+				auto_key);
+		}
 		if (auto_click != NULL && *auto_click != '\0') {
 			s.autotrigger_ms = atoi(auto_click);
-			if (s.autotrigger_ms <= 0) {
-				s.autotrigger_ms = 800;
-			}
+		} else if (s.autokey[0] != '\0' || s.autowidget_id >= 0) {
+			s.autotrigger_ms = 800;
+		}
+		if (s.autotrigger_ms <= 0 && s.autotrigger_ms != -1) {
+			s.autotrigger_ms = 800;
 		}
 	}
 	s.started_ms = now_ms();
@@ -2820,14 +3147,28 @@ int main(int argc, char **argv)
 			long elapsed = now_ms() - s.started_ms;
 			long remaining = s.autotrigger_ms - elapsed;
 			if (remaining <= 0) {
-				log_msg("autotrigger: dispatching SingleClic");
-				if (s.script.nwidgets > 0) {
-					struct widget *w =
-						&s.script.widgets[0];
+				if (s.autokey[0] != '\0') {
+					unsigned int sym = xkb_keysym_from_name(
+						s.autokey, XKB_KEYSYM_NO_FLAGS);
 
+					log_msg("autotrigger: key %s (0x%x)",
+						s.autokey, sym);
+					dispatch_key(&s, sym);
+				} else if (s.script.nwidgets > 0) {
+					struct widget *w = NULL;
+
+					if (s.autowidget_id >= 0) {
+						w = widget_by_id(&s,
+							s.autowidget_id);
+					}
+					if (w == NULL) {
+						w = &s.script.widgets[0];
+					}
+					log_msg("autotrigger: click widget %d",
+						w->id);
 					s.script.pressed_widget = w->id;
 					commit_frame(&s);
-					send_case_commands(&s, w, -1);
+					dispatch_signal(&s, w, -1);
 				}
 				s.autotrigger_ms = -1;
 			} else if (remaining < timeout) {
@@ -2874,6 +3215,18 @@ int main(int argc, char **argv)
 		}
 	}
 
+	if (s.keyboard != NULL) {
+		wl_keyboard_destroy(s.keyboard);
+	}
+	if (s.xkb_state != NULL) {
+		xkb_state_unref(s.xkb_state);
+	}
+	if (s.xkb_keymap != NULL) {
+		xkb_keymap_unref(s.xkb_keymap);
+	}
+	if (s.xkb_context != NULL) {
+		xkb_context_unref(s.xkb_context);
+	}
 	if (s.pointer != NULL) {
 		wl_pointer_destroy(s.pointer);
 	}

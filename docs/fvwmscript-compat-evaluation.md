@@ -574,3 +574,9 @@ labwc 源码并做 Phase 0 复测，**根因已定位：旧 `rc.xml.in` 把 `<de
   （按下偏移 1px，图标+文字时文字位于下 3/4）；ActionForm Widget 3 的
   Question 图标显示（双路径截图各 212 个图标像素）；截图+像素双重验收，
   `make test-compat` 五项全绿。详见差距文档 §11。
+- ✅ **P1-9（2026-11-26）**：事件与退出语义——事件体保留完整语句并解释
+  执行（Do/SendSignal/Quit/Key/If/Else）；SendSignal 投递到目标控件
+  case，Quit 等价 exit(0)，Key 绑定（keysym+mods+widget+signal+LastString）
+  含 wl_keyboard + xkbcommon 真实按键路径；ActionForm 四条交互实测
+  （OK→Action1+Quit、Cancel→Quit、Escape→Quit、Return→仅 Action1）；
+  `make test-compat` 六项全绿。详见差距文档 §12。
