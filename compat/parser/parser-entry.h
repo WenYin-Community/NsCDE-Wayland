@@ -7,6 +7,8 @@
 #ifndef COMPAT_PARSER_ENTRY_H
 #define COMPAT_PARSER_ENTRY_H
 
+#include <stddef.h>
+
 #define COMPAT_PARSE_TITLE_MAX 256
 
 struct compat_parse_result {
@@ -23,5 +25,11 @@ struct compat_parse_result {
  */
 int compat_parse_script(const char *path, const char *script_name,
 	struct compat_parse_result *result);
+
+/*
+ * Format per-object statistics of the last successful parse:
+ *   objects=N widgets=id:type:cases:dos,...
+ */
+int compat_format_stats(char *out, size_t outsz);
 
 #endif /* COMPAT_PARSER_ENTRY_H */

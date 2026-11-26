@@ -13,6 +13,7 @@
 int main(int argc, char **argv)
 {
 	struct compat_parse_result result;
+	char stats[4096];
 	const char *name;
 
 	if (argc < 2) {
@@ -26,7 +27,13 @@ int main(int argc, char **argv)
 		printf("PARSE-FAIL %s\n", argv[1]);
 		return 1;
 	}
-	printf("ok=1 title='%s' size=%dx%d objects=%d\n", result.title,
-		result.width, result.height, result.objects);
+	if (compat_format_stats(stats, sizeof(stats)) != 0) {
+		printf("ok=1 title='%s' size=%dx%d objects=%d\n",
+			result.title, result.width, result.height,
+			result.objects);
+		return 0;
+	}
+	printf("ok=1 title='%s' size=%dx%d %s\n", result.title,
+		result.width, result.height, stats);
 	return 0;
 }

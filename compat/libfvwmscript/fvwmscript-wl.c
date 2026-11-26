@@ -3563,6 +3563,46 @@ static int wayland_init(struct state *s)
 	return 0;
 }
 
+/* --- parse statistics (P2-2 dual-parse comparison) -------------------- */
+
+static int count_exec_lines(const struct event_case *c)
+{
+	int count = 0;
+	int i;
+
+	for (i = 0; i < c->nlines; i++) {
+		const char *line = c->lines[i];
+
+		if ((strncasecmp(line, "Do", 2) == 0 &&
+		    (isspace((unsigned char)line[2]) || line[2] == '{')) ||
+		    (strncasecmp(line, "Exec", 4) == 0 &&
+		    isspace((unsigned char)line[4]))) {
+			count++;
+		}
+	}
+	return count;
+}
+
+static void print_parse_stats(struct script *sc)
+{
+	int i;
+
+	printf("PARSE-STATS objects=%d widgets=", sc->nwidgets);
+	for (i = 0; i < sc->nwidgets; i++) {
+		struct widget *w = &sc->widgets[i];
+		int dos = 0;
+		int c;
+
+		for (c = 0; c < w->ncases; c++) {
+			dos += count_exec_lines(&w->cases[c]);
+		}
+		printf("%s%d:%s:%d:%d", i == 0 ? "" : ",", w->id,
+			widget_type_name(w->type), w->ncases, dos);
+	}
+	printf("\n");
+	fflush(stdout);
+}
+
 /* --- main loop -------------------------------------------------------- */
 
 int main(int argc, char **argv)
@@ -3601,6 +3641,10 @@ int main(int argc, char **argv)
 	}
 
 	parse_script(script_path, &s.script);
+	if (getenv("NSCDE_WLV_PARSE_STATS") != NULL) {
+		print_parse_stats(&s.script);
+		return 0;
+	}
 	/* parse_script() zeroes the script, so populate arguments after it. */
 	s.script.tabarg[0] = (char *)"FvwmScript";
 	for (i = 7; i < argc && i - 6 < MAX_TABARGS; i++) {

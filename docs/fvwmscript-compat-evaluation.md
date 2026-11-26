@@ -646,4 +646,9 @@ labwc 源码并做 Phase 0 复测，**根因已定位：旧 `rc.xml.in` 把 `<de
   `compat-parser` 静态库与 `compat-parse-probe` 构建通过；三 gate 脚本
   解析正确，**39 脚本 38 通过**——`DefaultApps` 被真实语法拒绝（第 22 行
   awk 内嵌花括号违反 gstr，真实 FVWM 同样拒绝，vendor 数据缺陷已记录）；
-  新增 `p2-1-parser.sh`。下一步：P2-2 双解析统计对比。
+  新增 `p2-1-parser.sh`。
+- ✅ **P2-2（2026-11-26）**：双解析统计对比工具（对象数/控件类型/case 数/
+  Do 归属）；39 脚本结果 `matched=20 trunc=18 semantic=0 gen_rejected=1`
+  ——18 个差异全部是手写解析器 `MAX_WIDGETS=16` 截断（前 16 控件逐字节
+  一致），无语义差异；生成解析器最高支持 56 对象（WindowMgr）；新增
+  `p2-2-dual-parse.sh`（--verbose 输出清单）。P2-3 切换 Bloc 后截断消除。

@@ -229,3 +229,43 @@ P2-2 差异清单。
 
 **下一步（P2-2）**：用生成解析器与手写解析器对比 39 脚本的
 对象/块/指令统计，形成差异清单；随后 P2-3（执行引擎切 Bloc）。
+
+## 10. P2-2 实施结果（2026-11-26，已完成 ✅）
+
+**工具**：`compat/test/p2-2-dual-parse.sh`
+
+- 生成侧：`compat-parse-probe` 输出 `objects=N widgets=id:type:cases:dos,…`
+  （stats 走 `compat_format_stats()`，递归统计 If/Loop/While 子块中的
+  Exec/Do 指令）；
+- 手写侧：`NSCDE_WLV_PARSE_STATS=1` 钩子（fvwmscript-wl 解析后直接输出
+  同格式并退出）；
+- 对比字段：对象数、每控件 `id:类型:case 数:Do/Exec 数`（含归属）。
+
+**结果**：
+
+```
+summary: total=39 matched=20 trunc=18 semantic=0 gen_rejected=1
+```
+
+| 类别 | 数量 | 说明 |
+|---|---|---|
+| 完全一致 | 20 | 全部 ≤16 控件的脚本（含 ActionForm/InputForm/ExecDialog） |
+| 截断差异 | 18 | 手写解析器 `MAX_WIDGETS=16` 上限；前 16 控件逐字节一致，无任何语义差异 |
+| 语法拒绝 | 1 | `DefaultApps`（第 22 行 awk 内嵌花括号，真实语法拒绝） |
+| 语义差异 | **0** | 对比字段上生成解析器与手写解析器一致 |
+
+**截断脚本清单（18）**：BackdropMgr、ColorIntegrationDialog、ColorMgr、
+FontMgr、GeometryMgr、GWMOptions、ModifyColor、NProcMgr、PointerMgr、
+StyleMgr、SubpanelMgr、SubpanelSettings、Sysinfo、WindowMgr、WSM、
+WSM-6、WSM-8、WsPgMgr。
+
+**结论与影响**：
+
+1. 生成解析器覆盖更多控件（最高 WindowMgr 56 个对象），手写解析器
+   的 16 控件上限是最大结构性差距——**P2-3 切换后自动消除**；
+2. 两套解析器在支持的范围内语义一致（对象/类型/case/Do 归属），
+   P2-3 的执行切换风险低；
+3. `DefaultApps` 应作为 NsCDE 数据修复项（非解析器问题）。
+
+**下一步（P2-3）**：执行引擎从行数组切到 `Bloc/Instr` 表（保留旧路径
+开关），以本工具 + 十四项功能验收为回归门。
