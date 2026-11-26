@@ -71,6 +71,10 @@ static struct toplevel_bridge *toplevel;
 static int toplevel_enabled;
 static char toplevel_summary[2048];
 
+/* Config commands (Phase 5). */
+static char vendor_root_path[4096];
+static int command_read_depth;
+
 static long now_ms(void)
 {
 	struct timespec ts;
@@ -593,6 +597,132 @@ static void handle_module_command(const char *name, char *args)
 	}
 }
 
+static char *trim_cmd(char *s)
+{
+	char *end;
+
+	while (isspace((unsigned char)*s)) {
+		s++;
+	}
+	end = s + strlen(s);
+	while (end > s && isspace((unsigned char)end[-1])) {
+		end--;
+	}
+	*end = '\0';
+	return s;
+}
+
+static void run_read_file(const char *args)
+{
+	char path[4096];
+	char line[4096];
+	FILE *fp;
+	int count = 0;
+
+	if (command_read_depth >= 3) {
+		log_msg("Read: recursion limit reached");
+		return;
+	}
+	snprintf(path, sizeof(path), "%s", args);
+	{
+		char *path_p = trim_cmd(path);
+		size_t len = strlen(path_p);
+
+		if (len >= 2 && path_p[0] == '"' && path_p[len - 1] == '"') {
+			path_p[len - 1] = '\0';
+			path_p++;
+		}
+		memmove(path, path_p, strlen(path_p) + 1);
+	}
+	fp = fopen(path, "r");
+	if (fp == NULL) {
+		log_msg("Read: cannot open %s: %s", path, strerror(errno));
+		return;
+	}
+	command_read_depth++;
+	while (fgets(line, sizeof(line), fp) != NULL && count < 2000) {
+		char *p = trim_cmd(line);
+
+		if (*p == '\0' || *p == '#' || *p == '!') {
+			continue;
+		}
+		execute_command(p);
+		count++;
+	}
+	command_read_depth--;
+	fclose(fp);
+	log_msg("Read: %s (%d line(s))", path, count);
+}
+
+static void run_pipe_read(const char *args)
+{
+	char command[4096];
+	char line[4096];
+	FILE *fp;
+	int count = 0;
+
+	if (command_read_depth >= 3) {
+		log_msg("PipeRead: recursion limit reached");
+		return;
+	}
+	snprintf(command, sizeof(command), "%s", args);
+	{
+		char *cmd_p = trim_cmd(command);
+		size_t len = strlen(cmd_p);
+
+		if (len >= 2 && cmd_p[0] == '"' && cmd_p[len - 1] == '"') {
+			cmd_p[len - 1] = '\0';
+			cmd_p++;
+		}
+		memmove(command, cmd_p, strlen(cmd_p) + 1);
+	}
+	fp = popen(command, "r");
+	if (fp == NULL) {
+		log_msg("PipeRead: cannot run %s", command);
+		return;
+	}
+	command_read_depth++;
+	while (fgets(line, sizeof(line), fp) != NULL && count < 200) {
+		char *p = trim_cmd(line);
+
+		if (*p == '\0') {
+			continue;
+		}
+		execute_command(p);
+		count++;
+	}
+	command_read_depth--;
+	pclose(fp);
+	log_msg("PipeRead: %s (%d line(s))", command, count);
+}
+
+static void reload_configuration(void)
+{
+	char out[512];
+	int defined = 0;
+	int i;
+
+	if (config_load(&config, vendor_root_path) < 0) {
+		log_msg("Restart: configuration reload failed");
+		return;
+	}
+	config_info_set(&config, "desk.n", "0");
+	config_info_set(&config, "page.nx", "0");
+	config_info_set(&config, "page.ny", "0");
+	config_info_set(&config, "desk.pagesx", "1");
+	config_info_set(&config, "desk.pagesy", "1");
+	for (i = 0; i < COMPAT_MAX_COLORSETS; i++) {
+		if (!config.colorsets[i].defined) {
+			continue;
+		}
+		config_format_colorset(&config.colorsets[i], i, out,
+			sizeof(out));
+		broadcast_named(COMPAT_M_CONFIG_INFO, out);
+		defined++;
+	}
+	log_msg("Restart: configuration reloaded (%d colorsets)", defined);
+}
+
 static void execute_command(const char *command)
 {
 	char expanded[4096];
@@ -729,12 +859,20 @@ static void execute_command(const char *command)
 		return;
 	}
 	if (strcasecmp(name, "Restart") == 0) {
-		log_msg("Restart requested (Phase 1: rc.xml regeneration)");
+		log_msg("Restart requested");
+		reload_configuration();
 		return;
 	}
-	if (strcasecmp(name, "Read") == 0 ||
-	    strcasecmp(name, "PipeRead") == 0) {
-		log_msg("%s not implemented in the PoC: %.80s", name, args);
+	if (strcasecmp(name, "Read") == 0) {
+		run_read_file(args);
+		return;
+	}
+	if (strcasecmp(name, "PipeRead") == 0) {
+		run_pipe_read(args);
+		return;
+	}
+	if (strcasecmp(name, "Style") == 0) {
+		log_msg("Style: %.120s (labwc: no runtime style)", args);
 		return;
 	}
 
@@ -972,10 +1110,17 @@ int main(int argc, char **argv)
 		module_basename = strdup(base != NULL ? base + 1 : module_path);
 	}
 
+	snprintf(vendor_root_path, sizeof(vendor_root_path), "%s",
+		vendor_root);
 	if (config_load(&config, vendor_root) < 0) {
 		log_msg("cannot load configuration from %s", vendor_root);
 		return 1;
 	}
+	config_info_set(&config, "desk.n", "0");
+	config_info_set(&config, "page.nx", "0");
+	config_info_set(&config, "page.ny", "0");
+	config_info_set(&config, "desk.pagesx", "1");
+	config_info_set(&config, "desk.pagesy", "1");
 	{
 		int defined = 0;
 		int k;

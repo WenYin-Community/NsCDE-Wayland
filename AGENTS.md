@@ -19,7 +19,9 @@
 
 - `compat/compatd/`：会话守护，替代 FVWM 本体的服务面——模块孵化（argv
   双管道 fd）、`M_CONFIG_INFO` 配置流合成、FVWM 命令子集解释器、
-  InfoStore、定时任务；ext-workspace → `M_NEW_DESK` 事件桥已实现
+  InfoStore、定时任务；命令覆盖含 Read/PipeRead/Style/Restart
+  （配置期 PipeRead 亦执行），内置 desk/page 变量；
+  ext-workspace → `M_NEW_DESK` 事件桥已实现
   （`workspace.c`，更新 `$[desk.n]`/`$[page.*]` 并广播模块）；
   foreign-toplevel 事件桥已实现（`toplevel.c`，向模块推送
   `ToplevelList` 窗口列表）；
@@ -69,7 +71,7 @@
 ```sh
 make                                      # 模板替换 → build/
 make compat                               # 兼容层：meson + ninja
-make test-compat                          # 全量验收（30 项，headless labwc）
+make test-compat                          # 全量验收（31 项，headless labwc）
 make install DESTDIR=/tmp/nscde-stage     # 分阶段安装
 ```
 

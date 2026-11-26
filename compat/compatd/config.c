@@ -345,12 +345,59 @@ void config_expand(const struct compat_config *cfg, const char *in, char *out,
 
 /* --- fvwmconf loading ------------------------------------------------- */
 
+static int load_file(struct compat_config *cfg, const char *path);
+static void handle_line(struct compat_config *cfg, char *line,
+	const char *source);
+static int config_pipe_depth;
+
+static void run_config_pipe_read(struct compat_config *cfg,
+	const char *command)
+{
+	char expanded[4096];
+	FILE *fp;
+	char line[4096];
+	int count = 0;
+
+	if (config_pipe_depth >= 3) {
+		return;
+	}
+	config_expand(cfg, command, expanded, sizeof(expanded));
+	fp = popen(expanded, "r");
+	if (fp == NULL) {
+		return;
+	}
+	config_pipe_depth++;
+	while (fgets(line, sizeof(line), fp) != NULL && count < 200) {
+		handle_line(cfg, line, "PipeRead");
+		count++;
+	}
+	config_pipe_depth--;
+	pclose(fp);
+	fprintf(stderr, "compatd: PipeRead(config): %.120s (%d line(s))\n",
+		command, count);
+}
+
 static void handle_line(struct compat_config *cfg, char *line,
 	const char *source)
 {
 	char *p = trim(line);
 
 	if (*p == '\0' || *p == '#' || *p == '!') {
+		return;
+	}
+
+	if (strncasecmp(p, "PipeRead", 8) == 0 &&
+	    isspace((unsigned char)p[8])) {
+		run_config_pipe_read(cfg, trim(p + 8));
+		return;
+	}
+	if (strncasecmp(p, "Read", 4) == 0 &&
+	    isspace((unsigned char)p[4])) {
+		char expanded[4096];
+
+		config_expand(cfg, trim(p + 4), expanded,
+			sizeof(expanded));
+		load_file(cfg, expanded);
 		return;
 	}
 

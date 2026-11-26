@@ -1,0 +1,23 @@
+#
+# P5-1 command coverage test: PipeRead/Read/Style/Restart/desk vars.
+#
+WindowTitle {Command Coverage Test}
+WindowSize 200 60
+Colorset 22
+
+Init
+Begin
+   Do {PipeRead "echo InfoStoreAdd p5.pipe hello"}
+   Do {Read @READFILE@}
+   Do {Style * Colorset 22}
+   Do {InfoStoreAdd p5.desk $[desk.n]}
+   Do {InfoStoreAdd p5.page $[page.nx]x$[page.ny]}
+   Do {Restart}
+End
+
+Widget 1
+   Property
+   Position 0 0
+   Size 200 60
+   Type Rectangle
+End

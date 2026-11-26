@@ -823,3 +823,16 @@ labwc 源码并做 Phase 0 复测，**根因已定位：旧 `rc.xml.in` 把 `<de
   蓝（desk 2）1280×720 图，wsprobe 激活索引 2 后截图中心像素
   `(200,30,30) → (30,30,200)`，日志 `desk 0 -> red` / `desk 2 -> blue`。
   `make test-compat` 扩至 **30 项全绿**。
+- ✅ **P5-1（2026-11-26）**：**FVWM 命令覆盖（Phase 5 第一步）**。
+  compatd `execute_command` 新增：**Read**（逐行执行配置文件，注释/空行
+  跳过、引号路径、递归深度 3）、**PipeRead**（`popen` 执行并把输出逐行
+  当命令执行，最多 200 行，深度 3）、**Style**（记录日志；labwc 无运行时
+  样式注入）、**Restart**（重新 `config_load` 并广播 39 个 colorset 的
+  `M_CONFIG_INFO`）。配置期 `config.c` 也支持 Read/PipeRead——Main.fvwmconf
+  的 10 处 PipeRead 现在真正执行（`get_logical_screens` 输出 31 行被逐条
+  处理）。默认内置变量补全：`desk.n`/`page.nx`/`page.ny`=0，
+  `desk.pagesx`/`desk.pagesy`=1（workspace 桥随后覆盖 `desk.n`）。验收
+  `compat/test/p5-1-commands.sh`：脚本发 PipeRead（`p5.pipe=hello`）、
+  Read（`p5.read=done`）、Style、$[desk.n]/$[page.*]（0/0x0）、Restart
+  （39 colorsets）全部命中；配置期 PipeRead 日志在启动时出现。
+  `make test-compat` 扩至 **31 项全绿**。
