@@ -31,14 +31,14 @@ subdir('proto')
 # Vendored fvwm3 FvwmScript parser (Phase 2).
 subdir('parser')
 
-# FrontPanel host (Phase 3, C1 in-process applet embedding).
-subdir('panel')
-
 # PoC ext-workspace probe and, later, event-bridge helpers.
 subdir('tools')
 
-# The FvwmScript-compatible Wayland frontend (PoC stage).
+# The FvwmScript-compatible Wayland frontend and its shared runtime.
 subdir('libfvwmscript')
+
+# FrontPanel host (Phase 3, C1 in-process applet embedding).
+subdir('panel')
 
 # The session daemon replacing FVWM's service surface.
 subdir('compatd')

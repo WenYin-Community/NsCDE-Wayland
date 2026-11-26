@@ -15,5 +15,6 @@ executable('nscde-paneld',
     dependency('pangocairo'),
     dependency('gobject-2.0'),
     compat_parser_dep,
+    fvwmscript_core_dep,
   ],
   install : false)

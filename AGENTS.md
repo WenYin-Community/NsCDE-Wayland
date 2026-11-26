@@ -21,12 +21,15 @@
   双管道 fd）、`M_CONFIG_INFO` 配置流合成、FVWM 命令子集解释器、
   InfoStore、定时任务；窗口事件桥（foreign-toplevel/ext-workspace）为
   Phase 4 待办；
-- `compat/libfvwmscript/`：`fvwmscript-wl`，Wayland 原生 FvwmScript 前端
-  （xdg-shell + shm + cairo + Pango）；已接入 vendored `script.y` 生成解析器
-  与全部控件，默认走 Bloc/Instr 桥接（`NSCDE_WL_PARSER=hand` 可回退）；
+- `compat/libfvwmscript/`：`fvwmscript-wl` 前端 + `libfvwmscript-core`
+  共享运行时（`fvwm_module_main`、`fvwm_applet_*`）；已接入 vendored
+  `script.y` 生成解析器与全部控件，默认走 Bloc/Instr 桥接
+  （`NSCDE_WL_PARSER=hand` 可回退）；已实现 Init 与 PeriodicTasks
+  （每秒，fvwm3 语义）；
 - `compat/panel/`：`nscde-paneld`，FrontPanel 宿主——wlr-layer-shell
-  底板（79px exclusive zone）+ 同客户端 `wl_subsurface` applet 嵌入
-  （C1 方案，Phase 3 第一步已跑通）；真实 applet 运行时为下一步；
+  底板（79px exclusive zone）+ 同客户端 `wl_subsurface` 嵌入；链接共享
+  运行时，可加载多个真实 applet（MonthDayApplet/FpLite/WSM 已验证），
+  读取 `Colorset.fvwmconf` 并注入 NSCDE 环境；
 - `compat/proto/`：fvwm3 模块协议库（字节级兼容，双向 framing 不同：
   模块→fvwm 为文本帧，fvwm→模块为数据包）；
 - `compat/tools/wsprobe.c`：ext-workspace-v1 C 客户端（事件桥首块代码）；
@@ -55,7 +58,7 @@
 ```sh
 make                                      # 模板替换 → build/
 make compat                               # 兼容层：meson + ninja
-make test-compat                          # 全量验收（20 项，headless labwc）
+make test-compat                          # 全量验收（21 项，headless labwc）
 make install DESTDIR=/tmp/nscde-stage     # 分阶段安装
 ```
 

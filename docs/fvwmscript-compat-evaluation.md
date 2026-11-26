@@ -686,3 +686,22 @@ labwc 源码并做 Phase 0 复测，**根因已定位：旧 `rc.xml.in` 把 `<de
   `compat/test/p3-1-panel.sh`：面板 79px 条带 face/highlight/shadow
   像素 + applet 区域深色文本像素（实测 260）；`make test-compat`
   扩至 **20 项全绿**。
+- ✅ **P3-2（2026-11-26）**：**共享运行时库 + 真实 applet 的 Init/
+  PeriodicTasks 跑通**。`fvwmscript-wl.c` 编为 `libfvwmscript-core`
+  静态库（入口改名 `fvwm_module_main`，xdg 协议代码留在可执行文件避免
+  与 paneld 重复符号），新增 `fvwmscript-core.h` 的 `fvwm_applet_*` API
+  （new/free/init/tick/draw/click + theme 注入）；`fvwmscript-wl` 只剩
+  8 行 main。补齐两处真实语义：**(1)** `PeriodicTasks` 解析与执行——
+  手写解析器新增 `SEC_PERIODIC`，Bloc 路径用 `scriptprop->periodictasks`
+  翻译，执行频率按 fvwm3 为**每秒一次**（模块主循环与 applet 宿主均接入）；
+  **(2)** `GetTime` 此前未实现（fallback 空串使
+  `RemainderOfDiv(GetTime) 30 == 0` 恒真），现按 fvwm3 返回**脚本启动后
+  秒数**。paneld 现支持多 `--applet`（最多 4）、`--applet-args`、
+  每 applet 独立 subsurface/缓冲区/每秒 tick 重绘；从 vendor
+  `Colorset.fvwmconf` 读取 **21 个 colorset**、注入 `NSCDE_*`/
+  `FVWM_USERDIR`/`NSCDE_FONT_DPI` 环境（getfont/getla1 可执行）。
+  验收 `compat/test/p3-2-applets.sh`：**MonthDayApplet**（Init 执行
+  getfont+date，标题 11月/26，PeriodicTasks 3 次）、**FpLite**（Init +
+  PeriodicTasks 3 次，黄色图标像素 60）、**WSM**（`--applet-args
+  "4 2 2"`，25 控件，不 Quit，按钮像素 384）三个**未修改的真实脚本**
+  进程内嵌入；`make test-compat` 扩至 **21 项全绿**。

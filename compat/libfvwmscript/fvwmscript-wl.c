@@ -39,6 +39,7 @@
 #include <wayland-client.h>
 
 #include "compat-proto.h"
+#include "fvwmscript-core.h"
 #include "xdg-shell-client-protocol.h"
 
 #define MAX_WIDGETS 128
@@ -148,6 +149,9 @@ struct script {
 	char **init_lines; /* Init block statements (outer Begin/End stripped) */
 	int ninit_lines;
 	int cap_init_lines;
+	char **periodic_lines; /* PeriodicTasks statements */
+	int nperiodic_lines;
+	int cap_periodic_lines;
 	int use_gettext;
 	int unknown_lines;
 	int pressed_widget; /* widget id, -1 = none */
@@ -220,6 +224,8 @@ struct state {
 	int test_mods_active;
 	unsigned int test_mods;
 	long started_ms;
+	long last_periodic_ms;
+	time_t start_time;
 };
 
 /* Evaluator entry points used by both the Init interpreter and the
@@ -441,6 +447,19 @@ static void add_init_line(struct script *sc, const char *line)
 	sc->init_lines[sc->ninit_lines++] = strdup(line);
 }
 
+static void add_periodic_line(struct script *sc, const char *line)
+{
+	if (sc->nperiodic_lines >= sc->cap_periodic_lines) {
+		int cap = sc->cap_periodic_lines == 0 ? 32 :
+			sc->cap_periodic_lines * 2;
+
+		sc->periodic_lines = realloc(sc->periodic_lines,
+			(size_t)cap * sizeof(char *));
+		sc->cap_periodic_lines = cap;
+	}
+	sc->periodic_lines[sc->nperiodic_lines++] = strdup(line);
+}
+
 static void parse_widget_flags(struct widget *w, char *args)
 {
 	char *token;
@@ -467,6 +486,7 @@ static void parse_widget_flags(struct widget *w, char *args)
 enum parse_section {
 	SEC_TOP = 0,
 	SEC_INIT,
+	SEC_PERIODIC,
 	SEC_PROPS,
 	SEC_MAIN
 };
@@ -555,6 +575,9 @@ static void parse_script(const char *path, struct script *sc)
 			} else if (strcasecmp(p, "Init") == 0) {
 				sec = SEC_INIT;
 				init_depth = 0;
+			} else if (strcasecmp(p, "PeriodicTasks") == 0) {
+				sec = SEC_PERIODIC;
+				init_depth = 0;
 			} else if (strncasecmp(p, "Widget", 6) == 0 &&
 			    isspace((unsigned char)p[6])) {
 				if (sc->nwidgets < MAX_WIDGETS) {
@@ -593,6 +616,24 @@ static void parse_script(const char *path, struct script *sc)
 				}
 			} else {
 				add_init_line(sc, p);
+			}
+			break;
+		case SEC_PERIODIC:
+			if (strcasecmp(p, "Begin") == 0) {
+				if (init_depth > 0) {
+					add_periodic_line(sc, p);
+				}
+				init_depth++;
+			} else if (strcasecmp(p, "End") == 0) {
+				if (init_depth > 1) {
+					init_depth--;
+					add_periodic_line(sc, p);
+				} else if (init_depth == 1) {
+					init_depth = 0;
+					sec = SEC_TOP;
+				}
+			} else {
+				add_periodic_line(sc, p);
 			}
 			break;
 		case SEC_PROPS:
@@ -2615,6 +2656,13 @@ static char *eval_function(struct state *s, const char *inner)
 		free(b_s);
 		snprintf(out, sizeof(out), "%ld", r);
 		result = strdup(out);
+	} else if (strcasecmp(name, "GetTime") == 0) {
+		char out[64];
+		time_t now = time(NULL);
+
+		snprintf(out, sizeof(out), "%ld",
+			(long)(now - s->start_time));
+		result = strdup(out);
 	} else if (strcasecmp(name, "LastString") == 0 ||
 	    strcasecmp(name, "GetLastString") == 0) {
 		result = strdup(s->script.last_string);
@@ -2952,7 +3000,9 @@ static void exec_script_statement(struct state *s, const char *line)
 
 		if (command != NULL && *command != '\0') {
 			log_msg("Do -> %s", command);
-			if (compat_send_text(s->to_fvwm, command,
+			if (s->to_fvwm < 0) {
+				log_msg("SendToModule ignored (no fvwm connection)");
+			} else if (compat_send_text(s->to_fvwm, command,
 			    s->window_context) < 0) {
 				log_msg("cannot write to compatd");
 			}
@@ -3242,6 +3292,9 @@ static void exec_lines_block(struct state *s, char **lines, int nlines,
 	while (i < end) {
 		const char *line = lines[i];
 
+		if (!s->running) {
+			break;
+		}
 		if (strcasecmp(line, "Begin") == 0 ||
 		    strcasecmp(line, "End") == 0 ||
 		    strcasecmp(line, "Else") == 0) {
@@ -4529,15 +4582,22 @@ static int parse_script_fvwm(const char *path, const char *name,
 		repr_bloc_to_lines(scriptprop->initbloc,
 			&sc->init_lines, &sc->ninit_lines, &cap, 0);
 	}
-	log_msg("fvwm parser: %d widget(s), %d init line(s)",
-		sc->nwidgets, sc->ninit_lines);
+	if (scriptprop != NULL && scriptprop->periodictasks != NULL) {
+		int cap = 0;
+
+		repr_bloc_to_lines(scriptprop->periodictasks,
+			&sc->periodic_lines, &sc->nperiodic_lines, &cap, 0);
+	}
+	log_msg("fvwm parser: %d widget(s), %d init line(s), "
+		"%d periodic line(s)", sc->nwidgets, sc->ninit_lines,
+		sc->nperiodic_lines);
 	return 0;
 }
 
 /* --- main loop -------------------------------------------------------- */
 
 
-int main(int argc, char **argv)
+int fvwm_module_main(int argc, char **argv)
 {
 	static struct state s;
 	const char *script_arg;
@@ -4550,6 +4610,7 @@ int main(int argc, char **argv)
 	s.default_colorset = 22;
 	s.default_font[0] = '\0';
 	s.autotrigger_ms = -1;
+	s.start_time = time(NULL);
 
 	if (argc < 7) {
 		log_msg("must be started by compatd "
@@ -4713,10 +4774,22 @@ int main(int argc, char **argv)
 	fds[1].fd = s.from_fvwm;
 	fds[1].events = POLLIN;
 
+	s.last_periodic_ms = now_ms();
 	while (s.running) {
 		int timeout = 500;
 		int rc;
 
+		if (s.script.nperiodic_lines > 0) {
+			long now = now_ms();
+
+			if (now - s.last_periodic_ms >= 1000) {
+				s.last_periodic_ms = now;
+				exec_lines_block(&s, s.script.periodic_lines,
+					s.script.nperiodic_lines, 0,
+					s.script.nperiodic_lines);
+				commit_frame(&s);
+			}
+		}
 		if (s.autoexit_ms > 0) {
 			long elapsed = now_ms() - s.started_ms;
 
@@ -4881,4 +4954,223 @@ int main(int argc, char **argv)
 	}
 	wl_display_disconnect(s.display);
 	return 0;
+}
+
+/* --- in-process applet runtime (Phase 3, C1) -------------------------- */
+
+struct fvwm_applet {
+	struct state st;
+	int inited;
+	int init_quit;
+	long last_tick_ms;
+};
+
+void fvwm_applet_free(struct fvwm_applet *applet)
+{
+	int i;
+
+	if (applet == NULL) {
+		return;
+	}
+	for (i = 0; i < applet->st.script.nwidgets; i++) {
+		struct widget *w = &applet->st.script.widgets[i];
+		int c;
+		int l;
+
+		for (c = 0; c < w->ncases; c++) {
+			for (l = 0; l < w->cases[c].nlines; l++) {
+				free(w->cases[c].lines[l]);
+			}
+			free(w->cases[c].lines);
+		}
+	}
+	for (i = 0; i < applet->st.script.ninit_lines; i++) {
+		free(applet->st.script.init_lines[i]);
+	}
+	free(applet->st.script.init_lines);
+	for (i = 0; i < applet->st.script.nperiodic_lines; i++) {
+		free(applet->st.script.periodic_lines[i]);
+	}
+	free(applet->st.script.periodic_lines);
+	for (i = 1; i < MAX_TABARGS; i++) {
+		free(applet->st.script.tabarg[i]);
+	}
+	free(applet);
+}
+
+struct fvwm_applet *fvwm_applet_new(const char *path, const char *name,
+	const char *args)
+{
+	struct fvwm_applet *applet;
+	struct state *s;
+
+	if (path == NULL) {
+		return NULL;
+	}
+	applet = calloc(1, sizeof(*applet));
+	if (applet == NULL) {
+		return NULL;
+	}
+	s = &applet->st;
+	s->running = 1;
+	s->to_fvwm = -1;
+	s->from_fvwm = -1;
+	s->default_colorset = 22;
+	s->script.pressed_widget = -1;
+	s->start_time = time(NULL);
+
+	if (parse_script_fvwm(path, name != NULL ? name : path,
+	    &s->script) != 0) {
+		log_msg("applet: fvwm parser failed, using hand parser");
+		parse_script(path, &s->script);
+	}
+	if (s->script.nwidgets == 0) {
+		log_msg("applet: cannot parse %s", path);
+		free(applet);
+		return NULL;
+	}
+	s->script.tabarg[0] = (char *)"FvwmScript";
+	if (args != NULL) {
+		char *copy = strdup(args);
+		char *save = NULL;
+		char *token;
+		int index = 1;
+
+		for (token = strtok_r(copy, " \t", &save);
+		    token != NULL && index < MAX_TABARGS;
+		    token = strtok_r(NULL, " \t", &save)) {
+			s->script.tabarg[index++] = strdup(token);
+		}
+		free(copy);
+	}
+	applet->last_tick_ms = now_ms();
+	log_msg("applet: parsed '%s' %dx%d, %d widget(s), "
+		"%d periodic line(s)", s->script.title, s->script.width,
+		s->script.height, s->script.nwidgets,
+		s->script.nperiodic_lines);
+	return applet;
+}
+
+int fvwm_applet_init(struct fvwm_applet *applet)
+{
+	if (applet == NULL || applet->inited) {
+		return -1;
+	}
+	apply_widget_autosize(&applet->st);
+	applet->inited = 1;
+	execute_init(&applet->st);
+	if (!applet->st.running) {
+		applet->init_quit = 1;
+		applet->st.running = 1;
+	}
+	log_msg("applet: init done '%s'%s", applet->st.script.title,
+		applet->init_quit ? " (quit)" : "");
+	return applet->init_quit ? 1 : 0;
+}
+
+int fvwm_applet_tick(struct fvwm_applet *applet, long now_ms)
+{
+	struct state *s;
+
+	if (applet == NULL || !applet->inited || applet->init_quit) {
+		return 0;
+	}
+	s = &applet->st;
+	if (now_ms - applet->last_tick_ms < 1000) {
+		return 0;
+	}
+	applet->last_tick_ms = now_ms;
+	if (s->script.nperiodic_lines == 0) {
+		return 0;
+	}
+	exec_lines_block(s, s->script.periodic_lines,
+		s->script.nperiodic_lines, 0, s->script.nperiodic_lines);
+	if (!s->running) {
+		s->running = 1;
+	}
+	log_msg("applet '%s': periodic task executed", s->script.title);
+	return 1;
+}
+
+void fvwm_applet_draw(struct fvwm_applet *applet, cairo_t *cr, int width,
+	int height)
+{
+	if (applet == NULL || cr == NULL || width <= 0 || height <= 0) {
+		return;
+	}
+	applet->st.width = width;
+	applet->st.height = height;
+	draw_frame(&applet->st, cr);
+}
+
+int fvwm_applet_click(struct fvwm_applet *applet, int x, int y)
+{
+	struct widget *w;
+
+	if (applet == NULL || !applet->inited || applet->init_quit) {
+		return 0;
+	}
+	applet->st.pointer_x = x;
+	applet->st.pointer_y = y;
+	w = widget_at(&applet->st, x, y);
+	if (w == NULL) {
+		return 0;
+	}
+	handle_widget_click(&applet->st, w);
+	return 1;
+}
+
+const char *fvwm_applet_title(struct fvwm_applet *applet)
+{
+	return applet != NULL ? applet->st.script.title : "";
+}
+
+int fvwm_applet_width(struct fvwm_applet *applet)
+{
+	return applet != NULL ? applet->st.script.width : 0;
+}
+
+int fvwm_applet_height(struct fvwm_applet *applet)
+{
+	return applet != NULL ? applet->st.script.height : 0;
+}
+
+void fvwm_applet_set_colorset(struct fvwm_applet *applet, int index,
+	unsigned long fg, unsigned long bg, unsigned long hilite,
+	unsigned long shadow)
+{
+	struct colorset *cs;
+
+	if (applet == NULL || index < 0 || index >= 256) {
+		return;
+	}
+	cs = &applet->st.colorsets[index];
+	cs->defined = 1;
+	cs->fg = fg;
+	cs->bg = bg;
+	cs->hilite = hilite;
+	cs->shadow = shadow;
+}
+
+void fvwm_applet_set_default_colorset(struct fvwm_applet *applet, int index)
+{
+	if (applet != NULL) {
+		applet->st.default_colorset = index;
+	}
+}
+
+void fvwm_applet_set_default_font(struct fvwm_applet *applet, const char *font)
+{
+	if (applet != NULL && font != NULL) {
+		snprintf(applet->st.default_font,
+			sizeof(applet->st.default_font), "%s", font);
+	}
+}
+
+void fvwm_applet_set_image_path(struct fvwm_applet *applet, const char *path)
+{
+	if (applet != NULL && path != NULL) {
+		snprintf(applet->st.image_path, sizeof(applet->st.image_path),
+			"%s", path);
+	}
 }

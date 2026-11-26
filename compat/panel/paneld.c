@@ -1,16 +1,16 @@
 /*
- * nscde-paneld — FrontPanel host (Phase 3, C1 embedding proof).
+ * nscde-paneld — FrontPanel host (Phase 3, C1 embedding).
  *
  * Creates a wlr-layer-shell bottom panel (79 px exclusive zone) and
- * embeds an FvwmScript applet **in the same Wayland client** as a
- * wl_subsurface. Cross-client window embedding does not exist in the
- * Wayland protocol; in-process subsurfaces are the C1 architecture from
- * docs/fvwmscript-compat-evaluation.md.
+ * embeds one or more FvwmScript applets **in the same Wayland client**
+ * as wl_subsurfaces. Cross-client window embedding does not exist in
+ * the Wayland protocol; in-process subsurfaces are the C1 architecture
+ * from docs/fvwmscript-compat-evaluation.md.
  *
- * The applet is parsed with the vendored fvwm3 grammar (compat-parser).
- * Phase 3 step 1 renders the applet's declared widgets; applet Init
- * execution (date strings, WSM state) comes with the shared runtime
- * extraction in the next step.
+ * Applets use the shared libfvwmscript-core runtime: the vendored fvwm3
+ * grammar, Init execution, PeriodicTasks (once per second, fvwm3
+ * semantics) and cairo/Pango widget rendering. Theme colors come from
+ * vendor/nscde/data/fvwm/Colorset.fvwmconf.
  *
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
@@ -21,7 +21,6 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <linux/memfd.h>
-#include <pango/pangocairo.h>
 #include <poll.h>
 #include <stdarg.h>
 #include <stdint.h>
@@ -29,18 +28,46 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
+#include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
 #include <wayland-client.h>
 
-#include "parser-entry.h"
-#include "types.h"
-
-extern TabObj *tabobj;
-extern int nbobj;
+#include "fvwmscript-core.h"
 #include "wlr-layer-shell-unstable-v1-client-protocol.h"
 
 #define PANEL_HEIGHT 79
+#define MAX_APPLETS 4
+#define MAX_THEME_COLORSETS 256
+
+struct theme_colorset {
+	int defined;
+	unsigned long fg;
+	unsigned long bg;
+	unsigned long hilite;
+	unsigned long shadow;
+};
+
+struct applet_slot {
+	struct fvwm_applet *core;
+	struct wl_surface *surface;
+	struct wl_subsurface *subsurface;
+	struct wl_buffer *buffer;
+	void *pixels;
+	size_t size;
+	char path[4096];
+	char name[256];
+	char args[512];
+	int x;
+	int y;
+	int w;
+	int h;
+	int explicit_x;
+	int explicit_y;
+	int explicit_w;
+	int explicit_h;
+	int init_rc;
+};
 
 struct panel {
 	struct wl_display *display;
@@ -60,17 +87,15 @@ struct panel {
 	void *panel_pixels;
 	size_t panel_size;
 
-	struct wl_surface *applet_surface;
-	struct wl_subsurface *applet_subsurface;
-	struct wl_buffer *applet_buffer;
-	void *applet_pixels;
-	size_t applet_size;
-	int applet_w;
-	int applet_h;
-	int applet_x;
-	int applet_y;
-	int applet_widgets;
-	int applet_parsed;
+	struct applet_slot applets[MAX_APPLETS];
+	int napplets;
+	int next_applet_x;
+
+	struct theme_colorset colorsets[MAX_THEME_COLORSETS];
+	int ncolorsets;
+	int default_colorset;
+	char image_path[4096];
+	char default_font[256];
 
 	int running;
 	int autoexit_ms;
@@ -145,45 +170,136 @@ static struct wl_buffer *make_buffer(struct panel *p, int width, int height,
 	return buffer;
 }
 
-/* --- drawing ---------------------------------------------------------- */
+/* --- theme (vendor data) ---------------------------------------------- */
 
-static void set_color(cairo_t *cr, unsigned long rgb)
+static unsigned long parse_hex_color(const char *value)
 {
-	cairo_set_source_rgb(cr,
-		((rgb >> 16) & 0xff) / 255.0,
-		((rgb >> 8) & 0xff) / 255.0,
-		(rgb & 0xff) / 255.0);
+	unsigned int r = 0;
+	unsigned int g = 0;
+	unsigned int b = 0;
+
+	if (value == NULL || *value != '#') {
+		return 0;
+	}
+	if (strlen(value) >= 13) {
+		/* #rrrrggggbbbb (16 bit per channel) */
+		if (sscanf(value + 1, "%4x%4x%4x", &r, &g, &b) != 3) {
+			return 0;
+		}
+		return ((unsigned long)(r >> 8) << 16) |
+			((unsigned long)(g >> 8) << 8) | (b >> 8);
+	}
+	if (sscanf(value + 1, "%2x%2x%2x", &r, &g, &b) != 3) {
+		return 0;
+	}
+	return ((unsigned long)r << 16) | ((unsigned long)g << 8) | b;
 }
 
-static void draw_text(cairo_t *cr, int x, int y, int w, int h,
-	const char *text, unsigned long color)
+static void load_theme(struct panel *p, const char *vendor)
 {
-	PangoLayout *layout;
-	PangoFontDescription *font;
-	int tw;
-	int th;
+	char path[4096];
+	char line[2048];
+	FILE *fp;
 
-	if (text == NULL || *text == '\0') {
+	p->default_colorset = 22;
+	snprintf(p->image_path, sizeof(p->image_path),
+		"%s/nscde/data/icons", vendor);
+	snprintf(path, sizeof(path), "%s/nscde/data/fvwm/Colorset.fvwmconf",
+		vendor);
+	fp = fopen(path, "r");
+	if (fp == NULL) {
+		log_msg("theme: cannot read %s", path);
 		return;
 	}
-	layout = pango_cairo_create_layout(cr);
-	font = pango_font_description_from_string("sans 10");
-	pango_layout_set_font_description(layout, font);
-	pango_layout_set_text(layout, text, -1);
-	pango_layout_get_pixel_size(layout, &tw, &th);
-	set_color(cr, color);
-	cairo_move_to(cr, x, y + (h - th) / 2.0);
-	pango_cairo_show_layout(cr, layout);
-	pango_font_description_free(font);
-	g_object_unref(layout);
-	(void)w;
-	(void)tw;
+	while (fgets(line, sizeof(line), fp) != NULL) {
+		char *scan = line;
+		char *fg;
+		char *bg;
+		char *hi;
+		char *sh;
+		int index;
+
+		while (*scan == ' ' || *scan == '\t') {
+			scan++;
+		}
+		if (strncasecmp(scan, "Colorset", 8) != 0) {
+			continue;
+		}
+		scan += 8;
+		index = (int)strtol(scan, &scan, 0);
+		if (index < 0 || index >= MAX_THEME_COLORSETS) {
+			continue;
+		}
+		fg = strstr(line, "fg #");
+		bg = strstr(line, "bg #");
+		hi = strstr(line, "hi #");
+		sh = strstr(line, ", sh #");
+		if (sh == NULL) {
+			sh = strstr(line, " sh #");
+		}
+		if (fg == NULL || bg == NULL || hi == NULL || sh == NULL) {
+			continue;
+		}
+		p->colorsets[index].defined = 1;
+		p->colorsets[index].fg = parse_hex_color(fg + 3);
+		p->colorsets[index].bg = parse_hex_color(bg + 3);
+		p->colorsets[index].hilite = parse_hex_color(hi + 3);
+		p->colorsets[index].shadow = parse_hex_color(sh + 5);
+		p->ncolorsets++;
+	}
+	fclose(fp);
+	log_msg("theme: %d colorset(s), image path %s", p->ncolorsets,
+		p->image_path);
 }
 
-static unsigned long contrast_text_color(void)
+static void apply_theme(struct panel *p, struct applet_slot *slot)
 {
-	return 0x000000;
+	int i;
+
+	for (i = 0; i < MAX_THEME_COLORSETS; i++) {
+		if (!p->colorsets[i].defined) {
+			continue;
+		}
+		fvwm_applet_set_colorset(slot->core, i,
+			p->colorsets[i].fg, p->colorsets[i].bg,
+			p->colorsets[i].hilite, p->colorsets[i].shadow);
+	}
+	fvwm_applet_set_default_colorset(slot->core, p->default_colorset);
+	fvwm_applet_set_image_path(slot->core, p->image_path);
+	if (p->default_font[0] != '\0') {
+		fvwm_applet_set_default_font(slot->core, p->default_font);
+	}
 }
+
+static void set_nscde_environment(const char *vendor)
+{
+	char path[4096];
+
+	setenv("FVWM_IS_FVWM3", "1", 1);
+	setenv("NSCDE_ROOT", vendor, 1);
+	snprintf(path, sizeof(path), "%s/nscde/lib", vendor);
+	setenv("NSCDE_LIBDIR", path, 1);
+	snprintf(path, sizeof(path), "%s/nscde/nscde_tools", vendor);
+	setenv("NSCDE_TOOLSDIR", path, 1);
+	snprintf(path, sizeof(path), "%s/nscde/data", vendor);
+	setenv("NSCDE_DATADIR", path, 1);
+	snprintf(path, sizeof(path), "%s/nscde/lib/scripts", vendor);
+	setenv("FVWM_SCRIPTDIR", path, 1);
+	{
+		const char *home = getenv("HOME");
+
+		if (home != NULL) {
+			snprintf(path, sizeof(path), "%s/.NsCDE", home);
+			setenv("FVWM_USERDIR", path, 1);
+			mkdir(path, 0755);
+		}
+	}
+	if (getenv("NSCDE_FONT_DPI") == NULL) {
+		setenv("NSCDE_FONT_DPI", "96", 1);
+	}
+}
+
+/* --- drawing ---------------------------------------------------------- */
 
 static void draw_panel(struct panel *p)
 {
@@ -195,14 +311,14 @@ static void draw_panel(struct panel *p)
 		CAIRO_FORMAT_ARGB32, p->width, p->height, stride);
 	cr = cairo_create(image);
 	/* CDE Face colour */
-	set_color(cr, 0x999999);
+	cairo_set_source_rgb(cr, 0x99 / 255.0, 0x99 / 255.0, 0x99 / 255.0);
 	cairo_rectangle(cr, 0, 0, p->width, p->height);
 	cairo_fill(cr);
 	/* top highlight and bottom shadow */
-	set_color(cr, 0xd2d2d3);
+	cairo_set_source_rgb(cr, 0xd2 / 255.0, 0xd2 / 255.0, 0xd3 / 255.0);
 	cairo_rectangle(cr, 0, 0, p->width, 2);
 	cairo_fill(cr);
-	set_color(cr, 0x4f4f50);
+	cairo_set_source_rgb(cr, 0x4f / 255.0, 0x4f / 255.0, 0x50 / 255.0);
 	cairo_rectangle(cr, 0, p->height - 2, p->width, 2);
 	cairo_fill(cr);
 	cairo_destroy(cr);
@@ -210,47 +326,30 @@ static void draw_panel(struct panel *p)
 	cairo_surface_destroy(image);
 }
 
-static void draw_applet(struct panel *p)
+static void draw_applet(struct panel *p, struct applet_slot *slot)
 {
 	cairo_surface_t *image;
 	cairo_t *cr;
-	int stride = p->applet_w * 4;
-	int i;
+	int stride = slot->w * 4;
 
-	image = cairo_image_surface_create_for_data(p->applet_pixels,
-		CAIRO_FORMAT_ARGB32, p->applet_w, p->applet_h, stride);
+	(void)p;
+	image = cairo_image_surface_create_for_data(slot->pixels,
+		CAIRO_FORMAT_ARGB32, slot->w, slot->h, stride);
 	cr = cairo_create(image);
-	set_color(cr, 0x999999);
-	cairo_rectangle(cr, 0, 0, p->applet_w, p->applet_h);
-	cairo_fill(cr);
-	if (!p->applet_parsed || tabobj == NULL) {
-		cairo_destroy(cr);
-		cairo_surface_flush(image);
-		cairo_surface_destroy(image);
-		return;
-	}
-	for (i = 0; i <= nbobj && i < 128; i++) {
-		MyObject *obj = &(*tabobj)[i];
-		int x = obj->x;
-		int y = obj->y;
-		int w = obj->width > 0 ? obj->width : 1;
-		int h = obj->height > 0 ? obj->height : 1;
-
-		if (obj->type != NULL &&
-		    strcasecmp(obj->type, "Rectangle") == 0) {
-			set_color(cr, 0x4f4f50);
-			cairo_rectangle(cr, x, y, w, h > 2 ? 1 : h);
-			cairo_fill(cr);
-			continue;
-		}
-		if (obj->title != NULL) {
-			draw_text(cr, x + 2, y, w - 4, h, obj->title,
-				contrast_text_color());
-		}
-	}
+	fvwm_applet_draw(slot->core, cr, slot->w, slot->h);
 	cairo_destroy(cr);
 	cairo_surface_flush(image);
 	cairo_surface_destroy(image);
+}
+
+static void commit_applet(struct applet_slot *slot)
+{
+	if (slot->surface == NULL || slot->buffer == NULL) {
+		return;
+	}
+	wl_surface_attach(slot->surface, slot->buffer, 0, 0);
+	wl_surface_damage_buffer(slot->surface, 0, 0, slot->w, slot->h);
+	wl_surface_commit(slot->surface);
 }
 
 /* --- wayland listeners ------------------------------------------------ */
@@ -321,34 +420,64 @@ static const struct wl_registry_listener registry_listener = {
 
 /* --- main ------------------------------------------------------------- */
 
+static const char *base_name(const char *path)
+{
+	const char *slash = strrchr(path, '/');
+
+	return slash != NULL ? slash + 1 : path;
+}
+
 int main(int argc, char **argv)
 {
 	struct panel p;
-	const char *applet_path = NULL;
+	const char *vendor = NULL;
 	struct pollfd pfd;
 	int i;
 
 	memset(&p, 0, sizeof(p));
 	p.running = 1;
 	p.autoexit_ms = -1;
-	p.applet_x = 24;
-	p.applet_y = 8;
-	p.applet_w = 120;
-	p.applet_h = 48;
+	p.next_applet_x = 24;
 
 	for (i = 1; i < argc; i++) {
-		if (strcmp(argv[i], "--applet") == 0 && i + 1 < argc) {
-			applet_path = argv[++i];
-		} else if (strcmp(argv[i], "--applet-x") == 0 && i + 1 < argc) {
-			p.applet_x = atoi(argv[++i]);
-		} else if (strcmp(argv[i], "--applet-y") == 0 && i + 1 < argc) {
-			p.applet_y = atoi(argv[++i]);
+		if (strcmp(argv[i], "--vendor") == 0 && i + 1 < argc) {
+			vendor = argv[++i];
+		} else if (strcmp(argv[i], "--applet") == 0 &&
+		    i + 1 < argc) {
+			struct applet_slot *slot;
+
+			if (p.napplets >= MAX_APPLETS) {
+				log_msg("too many applets (max %d)",
+					MAX_APPLETS);
+				return 1;
+			}
+			slot = &p.applets[p.napplets++];
+			snprintf(slot->path, sizeof(slot->path), "%s",
+				argv[++i]);
+			snprintf(slot->name, sizeof(slot->name), "%s",
+				base_name(slot->path));
+			slot->x = -1;
+			slot->y = 8;
+		} else if (strcmp(argv[i], "--applet-args") == 0 &&
+		    i + 1 < argc && p.napplets > 0) {
+			snprintf(p.applets[p.napplets - 1].args,
+				sizeof(p.applets[0].args), "%s", argv[++i]);
+		} else if (strcmp(argv[i], "--applet-x") == 0 &&
+		    i + 1 < argc && p.napplets > 0) {
+			p.applets[p.napplets - 1].x = atoi(argv[++i]);
+			p.applets[p.napplets - 1].explicit_x = 1;
+		} else if (strcmp(argv[i], "--applet-y") == 0 &&
+		    i + 1 < argc && p.napplets > 0) {
+			p.applets[p.napplets - 1].y = atoi(argv[++i]);
+			p.applets[p.napplets - 1].explicit_y = 1;
 		} else if (strcmp(argv[i], "--applet-width") == 0 &&
-		    i + 1 < argc) {
-			p.applet_w = atoi(argv[++i]);
+		    i + 1 < argc && p.napplets > 0) {
+			p.applets[p.napplets - 1].w = atoi(argv[++i]);
+			p.applets[p.napplets - 1].explicit_w = 1;
 		} else if (strcmp(argv[i], "--applet-height") == 0 &&
-		    i + 1 < argc) {
-			p.applet_h = atoi(argv[++i]);
+		    i + 1 < argc && p.napplets > 0) {
+			p.applets[p.napplets - 1].h = atoi(argv[++i]);
+			p.applets[p.napplets - 1].explicit_h = 1;
 		}
 	}
 	{
@@ -358,24 +487,47 @@ int main(int argc, char **argv)
 			p.autoexit_ms = atoi(exit_ms);
 		}
 	}
+	if (vendor == NULL) {
+		vendor = getenv("NSCDE_VENDOR");
+	}
+	if (vendor == NULL) {
+		vendor = "vendor";
+	}
+	set_nscde_environment(vendor);
+	load_theme(&p, vendor);
 
-	if (applet_path != NULL) {
-		struct compat_parse_result res;
+	/* Build the runtime before touching Wayland: Init can fork helpers
+	 * (getfont/date/getla1) and may quit (WSM without arguments). */
+	for (i = 0; i < p.napplets; i++) {
+		struct applet_slot *slot = &p.applets[i];
 
-		if (compat_parse_script(applet_path, "applet", &res) == 0) {
-			p.applet_parsed = 1;
-			p.applet_widgets = res.objects;
-			if (res.width > 0) {
-				p.applet_w = res.width;
-			}
-			if (res.height > 0) {
-				p.applet_h = res.height;
-			}
-			log_msg("applet: parsed '%s' %dx%d, %d widget(s)",
-				res.title, res.width, res.height,
-				res.objects);
-		} else {
-			log_msg("applet: cannot parse %s", applet_path);
+		slot->core = fvwm_applet_new(slot->path, slot->name,
+			slot->args[0] != '\0' ? slot->args : NULL);
+		if (slot->core == NULL) {
+			log_msg("applet '%s': cannot load", slot->path);
+			return 1;
+		}
+		apply_theme(&p, slot);
+		if (!slot->explicit_w) {
+			slot->w = fvwm_applet_width(slot->core);
+		}
+		if (!slot->explicit_h) {
+			slot->h = fvwm_applet_height(slot->core);
+		}
+		if (slot->w <= 0) {
+			slot->w = 1;
+		}
+		if (slot->h <= 0) {
+			slot->h = 1;
+		}
+		if (slot->x < 0) {
+			slot->x = p.next_applet_x;
+			p.next_applet_x += slot->w + 16;
+		}
+		slot->init_rc = fvwm_applet_init(slot->core);
+		if (slot->init_rc < 0) {
+			log_msg("applet '%s': init failed", slot->name);
+			return 1;
 		}
 	}
 
@@ -429,35 +581,37 @@ int main(int argc, char **argv)
 	wl_surface_damage_buffer(p.panel_surface, 0, 0, p.width, p.height);
 	wl_surface_commit(p.panel_surface);
 
-	/* applet as a subsurface of the same client */
-	p.applet_surface = wl_compositor_create_surface(p.compositor);
-	p.applet_subsurface = wl_subcompositor_get_subsurface(
-		p.subcompositor, p.applet_surface, p.panel_surface);
-	wl_subsurface_set_position(p.applet_subsurface, p.applet_x,
-		p.applet_y);
-	wl_subsurface_set_desync(p.applet_subsurface);
-	p.applet_buffer = make_buffer(&p, p.applet_w, p.applet_h,
-		&p.applet_pixels, &p.applet_size);
-	if (p.applet_buffer == NULL) {
-		log_msg("cannot allocate applet buffer");
-		return 1;
+	/* applets as subsurfaces of the same client */
+	for (i = 0; i < p.napplets; i++) {
+		struct applet_slot *slot = &p.applets[i];
+
+		slot->surface = wl_compositor_create_surface(p.compositor);
+		slot->subsurface = wl_subcompositor_get_subsurface(
+			p.subcompositor, slot->surface, p.panel_surface);
+		wl_subsurface_set_position(slot->subsurface, slot->x,
+			slot->y);
+		wl_subsurface_set_desync(slot->subsurface);
+		slot->buffer = make_buffer(&p, slot->w, slot->h,
+			&slot->pixels, &slot->size);
+		if (slot->buffer == NULL) {
+			log_msg("cannot allocate applet buffer");
+			return 1;
+		}
+		draw_applet(&p, slot);
+		commit_applet(slot);
+		log_msg("applet: embedded via wl_subsurface at %d,%d "
+			"size %dx%d", slot->x, slot->y, slot->w, slot->h);
 	}
-	draw_applet(&p);
-	wl_surface_attach(p.applet_surface, p.applet_buffer, 0, 0);
-	wl_surface_damage_buffer(p.applet_surface, 0, 0, p.applet_w,
-		p.applet_h);
-	wl_surface_commit(p.applet_surface);
 	/* subsurface position is double-buffered on the parent surface */
 	wl_surface_commit(p.panel_surface);
-	log_msg("applet: embedded via wl_subsurface at %d,%d size %dx%d",
-		p.applet_x, p.applet_y, p.applet_w, p.applet_h);
 
 	p.started_ms = now_ms();
 	pfd.fd = wl_display_get_fd(p.display);
 	pfd.events = POLLIN;
 	while (p.running) {
-		int timeout = 500;
+		int timeout = 200;
 		int rc;
+		long now;
 
 		if (p.autoexit_ms > 0) {
 			long elapsed = now_ms() - p.started_ms;
@@ -468,6 +622,13 @@ int main(int argc, char **argv)
 			}
 			if (p.autoexit_ms - elapsed < timeout) {
 				timeout = (int)(p.autoexit_ms - elapsed);
+			}
+		}
+		now = now_ms();
+		for (i = 0; i < p.napplets; i++) {
+			if (fvwm_applet_tick(p.applets[i].core, now)) {
+				draw_applet(&p, &p.applets[i]);
+				commit_applet(&p.applets[i]);
 			}
 		}
 		wl_display_flush(p.display);
@@ -485,6 +646,9 @@ int main(int argc, char **argv)
 		}
 	}
 
+	for (i = 0; i < p.napplets; i++) {
+		fvwm_applet_free(p.applets[i].core);
+	}
 	if (p.layer_surface != NULL) {
 		zwlr_layer_surface_v1_destroy(p.layer_surface);
 	}

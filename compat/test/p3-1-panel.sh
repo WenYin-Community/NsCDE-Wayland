@@ -125,8 +125,11 @@ if shadow < w * 1:
           file=sys.stderr)
     sys.exit(1)
 
-# Applet subsurface at 24,8 size 120x48: dark glyph pixels must be visible.
+# Applet subsurface at 24,8 size 120x48: glyph pixels must be visible.
+# The runtime uses the real Colorset.fvwmconf, so the text is white on the
+# colorset 22 background (the previous hand-drawn demo used black).
 dark = 0
+light = 0
 for y in range(top + 8, min(top + 48, h)):
     for x in range(24, 144):
         if x >= w:
@@ -134,12 +137,15 @@ for y in range(top + 8, min(top + 48, h)):
         r, g, b = pixels[x, y]
         if r < 80 and g < 80 and b < 80:
             dark += 1
-if dark < 30:
-    print('applet text pixels missing (dark=%d)' % dark, file=sys.stderr)
+        elif r > 200 and g > 200 and b > 200:
+            light += 1
+if dark + light < 30:
+    print('applet text pixels missing (dark=%d light=%d)' %
+          (dark, light), file=sys.stderr)
     sys.exit(1)
 
-print('  face=%d hilite=%d shadow=%d applet-dark=%d' %
-      (face, hilite, shadow, dark))
+print('  face=%d hilite=%d shadow=%d applet-text=%d' %
+      (face, hilite, shadow, dark + light))
 PY
 
 echo "RESULT: p3-1 acceptance passed (panel layer surface + wl_subsurface applet)"
