@@ -21,7 +21,8 @@
   双管道 fd）、`M_CONFIG_INFO` 配置流合成、FVWM 命令子集解释器、
   InfoStore、定时任务；ext-workspace → `M_NEW_DESK` 事件桥已实现
   （`workspace.c`，更新 `$[desk.n]`/`$[page.*]` 并广播模块）；
-  foreign-toplevel 事件桥仍为待办；
+  foreign-toplevel 事件桥已实现（`toplevel.c`，向模块推送
+  `ToplevelList` 窗口列表）；
 - `compat/libfvwmscript/`：`fvwmscript-wl` 前端 + `libfvwmscript-core`
   共享运行时（`fvwm_module_main`、`fvwm_applet_*`）；已接入 vendored
   `script.y` 生成解析器与全部控件，默认走 Bloc/Instr 桥接
@@ -38,6 +39,7 @@
 - `compat/proto/`：fvwm3 模块协议库（字节级兼容，双向 framing 不同：
   模块→fvwm 为文本帧，fvwm→模块为数据包）；
 - `compat/tools/wsprobe.c`：ext-workspace-v1 C 客户端（事件桥首块代码）；
+- `compat/tools/wlwindow.c`：最小 xdg-shell 测试窗口（窗口列表验收用）；
 - `compat/test/phase0.sh`：headless labwc 端到端验收。
 
 参考源码树：`/home/zemi/MyWork/fvwm3`（模块协议）、`/home/zemi/MyWork/labwc`
@@ -63,7 +65,7 @@
 ```sh
 make                                      # 模板替换 → build/
 make compat                               # 兼容层：meson + ninja
-make test-compat                          # 全量验收（27 项，headless labwc）
+make test-compat                          # 全量验收（28 项，headless labwc）
 make install DESTDIR=/tmp/nscde-stage     # 分阶段安装
 ```
 

@@ -7,3 +7,13 @@ executable('wsprobe',
   ['wsprobe.c'] + wsprobe_gen,
   dependencies : [wayland_dep],
   install : false)
+
+wlwindow_gen = [
+  gen_wayland_code.process(xdg_shell_xml),
+  gen_wayland_header.process(xdg_shell_xml),
+]
+
+executable('wlwindow',
+  ['wlwindow.c'] + wlwindow_gen,
+  dependencies : [wayland_dep],
+  install : false)

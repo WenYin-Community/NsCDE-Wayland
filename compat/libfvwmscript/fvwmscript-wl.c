@@ -5546,6 +5546,12 @@ int fvwm_module_main(int argc, char **argv)
 						}
 						commit_frame(&s);
 					}
+				} else if (strncmp(text, "ToplevelList ", 13) == 0) {
+					snprintf(s.script.last_string,
+						sizeof(s.script.last_string),
+						"%s", text + 13);
+					log_msg("toplevel list: %.160s",
+						text + 13);
 				} else {
 					log_msg("message from compatd: %.120s",
 						text);

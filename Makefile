@@ -111,3 +111,4 @@ test-compat: compat
 	compat/test/p3-6-popupmenu.sh
 	compat/test/p4-1-workspace.sh
 	compat/test/p4-2-frontpanel.sh
+	compat/test/p4-3-toplevel.sh

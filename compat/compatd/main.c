@@ -29,6 +29,7 @@
 
 #include "compat-proto.h"
 #include "config.h"
+#include "toplevel.h"
 #include "workspace.h"
 
 #define MAX_MODULES 32
@@ -64,6 +65,11 @@ static unsigned long next_script_id = 1;
 /* ext-workspace -> M_NEW_DESK event bridge (Phase 4). */
 static struct workspace_bridge *workspace;
 static int workspace_enabled;
+
+/* wlr-foreign-toplevel -> module window list (Phase 4). */
+static struct toplevel_bridge *toplevel;
+static int toplevel_enabled;
+static char toplevel_summary[2048];
 
 static long now_ms(void)
 {
@@ -144,6 +150,15 @@ static void on_workspace_change(void *data, int desk, int count)
 	config_info_set(&config, "page.ny", "0");
 	log_msg("workspace: active desk %d of %d", desk, count);
 	broadcast_new_desk(desk);
+}
+
+static void on_toplevel_change(void *data, int count, const char *summary)
+{
+	(void)data;
+	snprintf(toplevel_summary, sizeof(toplevel_summary),
+		"ToplevelList %s", summary);
+	broadcast_named(COMPAT_M_STRING, toplevel_summary);
+	log_msg("toplevel: %d window(s): %.140s", count, summary);
 }
 
 /* --- module management ------------------------------------------------ */
@@ -240,6 +255,10 @@ static int spawn_module(const char *script, const char *alias,
 		log_msg("spawned module '%s' (pid %d, script %s, args=%d, "
 			"id=%lu, father=%lu)", alias_name, (int)pid, script,
 			n_extra, modules[nmodules - 1].script_id, father_id);
+	}
+	if (toplevel_enabled && toplevel_summary[0] != '\0') {
+		send_named(modules[nmodules - 1].from_fvwm, COMPAT_M_STRING,
+			toplevel_summary);
 	}
 	return 0;
 }
@@ -980,12 +999,16 @@ int main(int argc, char **argv)
 		workspace_enabled = 1;
 		log_msg("workspace: ext-workspace bridge active");
 	}
+	if (toplevel_bridge_init(&toplevel, on_toplevel_change, NULL) == 0) {
+		toplevel_enabled = 1;
+		log_msg("toplevel: wlr-foreign-toplevel bridge active");
+	}
 
 	spawn_module(script, script, module_args, nmodule_args, 0, NULL);
 
 	while (running) {
-		struct pollfd fds[MAX_MODULES + 1];
-		int map[MAX_MODULES + 1];
+		struct pollfd fds[MAX_MODULES + 2];
+		int map[MAX_MODULES + 2];
 		int nfds = 0;
 		long next_deadline = -1;
 		int timeout;
@@ -1005,6 +1028,13 @@ int main(int argc, char **argv)
 			fds[nfds].events = POLLIN;
 			fds[nfds].revents = 0;
 			map[nfds] = -1;
+			nfds++;
+		}
+		if (toplevel_enabled) {
+			fds[nfds].fd = toplevel_bridge_fd(toplevel);
+			fds[nfds].events = POLLIN;
+			fds[nfds].revents = 0;
+			map[nfds] = -2;
 			nfds++;
 		}
 		for (j = 0; j < MAX_TIMERS; j++) {
@@ -1037,13 +1067,23 @@ int main(int argc, char **argv)
 					char *text;
 
 					if (map[j] < 0) {
-						if (workspace_bridge_dispatch(
-						    workspace) < 0) {
-							log_msg("workspace: "
+						if (map[j] == -1) {
+							if (workspace_bridge_dispatch(
+							    workspace) < 0) {
+								log_msg(
+									"workspace: "
+									"bridge "
+									"connection "
+									"lost");
+								workspace_enabled = 0;
+							}
+						} else if (toplevel_bridge_dispatch(
+						    toplevel) < 0) {
+							log_msg("toplevel: "
 								"bridge "
 								"connection "
 								"lost");
-							workspace_enabled = 0;
+							toplevel_enabled = 0;
 						}
 						continue;
 					}
@@ -1068,6 +1108,9 @@ int main(int argc, char **argv)
 	}
 	if (workspace != NULL) {
 		workspace_bridge_destroy(workspace);
+	}
+	if (toplevel != NULL) {
+		toplevel_bridge_destroy(toplevel);
 	}
 	return 0;
 }

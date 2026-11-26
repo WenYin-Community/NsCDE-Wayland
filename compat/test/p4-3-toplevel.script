@@ -1,0 +1,17 @@
+#
+# P4-3 foreign-toplevel bridge test window.
+#
+WindowTitle {Toplevel Bridge Test}
+WindowSize 200 60
+Colorset 22
+
+Init
+Begin
+End
+
+Widget 1
+   Property
+   Position 0 0
+   Size 200 60
+   Type Rectangle
+End

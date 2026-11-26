@@ -784,3 +784,15 @@ labwc 源码并做 Phase 0 复测，**根因已定位：旧 `rc.xml.in` 把 `<de
   子面板深色文本 992；临时 actions 的条目 `touch marker` 执行成功。
   `make test-compat` 扩至 **27 项全绿**。残余（文档 FP-8/FP-11）：
   FvwmButtons 容器几何与条目图标未做。
+- ✅ **P4-3（2026-11-26）**：**foreign-toplevel 事件桥**。新增
+  `compat/compatd/toplevel.c`（`toplevel_bridge_*`）：绑定
+  `zwlr_foreign_toplevel_manager_v1`，跟踪每个 handle 的 title/app_id/
+  state/done/closed，按变化构建 `<count>|<title>|...` 摘要；compatd
+  回调广播 `M_STRING "ToplevelList <summary>"`，并在新模块 spawn 后补发
+  当前列表；主循环 poll 增加第二个 Wayland fd（`MAX_MODULES + 2`，
+  map -1/-2 区分 workspace/toplevel）。fvwmscript-wl 识别
+  `ToplevelList ` 写入 `LastString`（脚本可读）并记录日志。为测试新增
+  最小 xdg-shell 客户端 `compat/tools/wlwindow.c`。验收
+  `compat/test/p4-3-toplevel.sh`：模块窗口 → `1 window(s)`；wlwindow
+  出现 → `2 window(s)` 且模块收到两窗口列表；退出后回落 `1 window(s)`、
+  模块退出后 `0 window(s)`。`make test-compat` 扩至 **28 项全绿**。
