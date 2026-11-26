@@ -2,12 +2,11 @@
 # NsCDE Wayland - independent build
 #
 # Generates the configuration files from the .in templates and installs
-# the session, configs, icons, palettes and the Python panel.
+# the session, configs, icons, palettes and helper scripts.
 #
 
 PREFIX ?= /usr/local
 DATADIR = $(PREFIX)/share/nscde-wayland
-LIBDIR = $(PREFIX)/lib/nscde-wayland
 BINDIR = $(PREFIX)/bin
 THEMEDIR = $(PREFIX)/share/themes/NsCDE
 SESSIONDIR ?= /usr/share/wayland-sessions
@@ -17,12 +16,11 @@ VERSION ?= 0.1.0
 SED_SUBST = sed \
 	-e 's|@PREFIX@|$(PREFIX)|g' \
 	-e 's|@DATADIR@|$(DATADIR)|g' \
-	-e 's|@LIBDIR@|$(LIBDIR)|g' \
 	-e 's|@BINDIR@|$(BINDIR)|g' \
 	-e 's|@VERSION@|$(VERSION)|g'
 
 BIN_PLAIN = nscde-app-menu nscde-exit nscde-colorpicker
-BIN_TEMPLATE = nscde-wayland nscde-theme nscde-verify
+BIN_TEMPLATE = nscde-wayland nscde-verify
 
 .PHONY: all build install uninstall clean
 
@@ -30,9 +28,8 @@ all: build
 
 build:
 	rm -rf build
-	mkdir -p build/bin build/labwc build/sfwbar build/theme build/session build/py
+	mkdir -p build/bin build/labwc build/theme build/session
 	$(SED_SUBST) wayland/bin/nscde-wayland.in > build/bin/nscde-wayland
-	$(SED_SUBST) wayland/bin/nscde-theme > build/bin/nscde-theme
 	$(SED_SUBST) wayland/bin/nscde-verify > build/bin/nscde-verify
 	@for f in $(BIN_PLAIN); do \
 		cp wayland/bin/$$f build/bin/$$f; \
@@ -43,26 +40,16 @@ build:
 	cp wayland/labwc/environment.in build/labwc/environment
 	$(SED_SUBST) wayland/labwc/autostart.in > build/labwc/autostart
 	chmod 755 build/labwc/autostart
-	$(SED_SUBST) wayland/sfwbar/sfwbar.config.in > build/sfwbar/sfwbar.config
-	cp wayland/sfwbar/panel.css build/sfwbar/panel.css
 	cp wayland/theme/NsCDE/openbox-3/themerc.in build/theme/themerc
 	$(SED_SUBST) wayland/xdg/wayland-sessions/nscde-wayland.desktop.in > build/session/nscde-wayland.desktop
-	@for f in lib/nscde_wayland/*.py; do \
-		$(SED_SUBST) $$f > build/py/$$(basename $$f); \
-	done
 
 install: build
 	install -d $(DESTDIR)$(BINDIR)
 	install -m 755 build/bin/* $(DESTDIR)$(BINDIR)/
-	install -d $(DESTDIR)$(LIBDIR)
-	install -m 644 build/py/*.py $(DESTDIR)$(LIBDIR)/
 	install -d $(DESTDIR)$(DATADIR)/labwc
 	install -m 644 build/labwc/rc.xml build/labwc/menu.xml \
 		build/labwc/environment $(DESTDIR)$(DATADIR)/labwc/
 	install -m 755 build/labwc/autostart $(DESTDIR)$(DATADIR)/labwc/
-	install -d $(DESTDIR)$(DATADIR)/sfwbar
-	install -m 644 build/sfwbar/sfwbar.config build/sfwbar/panel.css \
-		$(DESTDIR)$(DATADIR)/sfwbar/
 	install -m 644 wayland/swaylock.conf $(DESTDIR)$(DATADIR)/
 	install -d $(DESTDIR)$(THEMEDIR)/openbox-3
 	install -m 644 build/theme/themerc $(DESTDIR)$(THEMEDIR)/openbox-3/
@@ -79,11 +66,9 @@ install: build
 uninstall:
 	rm -f $(DESTDIR)$(BINDIR)/nscde-wayland
 	rm -f $(DESTDIR)$(BINDIR)/nscde-app-menu
-	rm -f $(DESTDIR)$(BINDIR)/nscde-theme
 	rm -f $(DESTDIR)$(BINDIR)/nscde-exit
 	rm -f $(DESTDIR)$(BINDIR)/nscde-colorpicker
 	rm -f $(DESTDIR)$(BINDIR)/nscde-verify
-	rm -rf $(DESTDIR)$(LIBDIR)
 	rm -rf $(DESTDIR)$(DATADIR)
 	rm -f $(DESTDIR)$(THEMEDIR)/openbox-3/themerc
 	rmdir $(DESTDIR)$(THEMEDIR)/openbox-3 2>/dev/null || true

@@ -5,50 +5,81 @@ Wayland, built around the **labwc** stacking compositor. This project was
 split out of the [NsCDE](https://github.com/NsCDE/NsCDE) X11/FVWM tree so
 the two sessions can evolve independently.
 
-It reimplements the CDE look and feel natively: Motif window decorations,
-the FrontPanel (self-drawn `nscde_paneld`), the 2x2 workspace matrix, the
-CDE menus and the `.dp` palette theme chain.
+## Goal
 
-## Components
+Run the original NsCDE FvwmScript ecosystem **unmodified** on a Wayland
+compositor:
 
-| Component | Path | Purpose |
-|---|---|---|
-| `nscde-wayland` | `wayland/bin/` | Session launcher (environment/keyring/IME), execs `labwc -C <conf>` |
-| `rc.xml` / `menu.xml` | `wayland/labwc/` | Window rules, keybindings, root menu |
-| `autostart` | `wayland/labwc/` | swaybg (Ankh backdrop), `nscde_paneld`, swayidle, dunst |
-| theme | `wayland/theme/NsCDE/openbox-3/themerc.in` | CDE decorations (Broica palette) |
-| `nscde_paneld` | `lib/nscde_wayland/panel.py` | FrontPanel: Motif 3D buttons, pclock analog clock, MonthDay/Mail applets, 2x2 WSM matrix, subpanels, SNI tray |
-| `tray.py` | `lib/nscde_wayland/` | StatusNotifierWatcher + host |
-| `stylemgr.py` | `lib/nscde_wayland/` | Color Style Manager (palette swatches) |
-| `nscde-app-menu` | `wayland/bin/` | Applications pipemenu (filters X11-only entries) |
-| `nscde-theme` | `wayland/bin/` | `.dp` palette → themerc + panel colours + backdrop + dunst |
-| `nscde-exit` | `wayland/bin/` | Session exit dialog (wofi) |
-| `nscde-colorpicker` | `wayland/bin/` | Colorpicker equivalent (slurp + grim + wl-copy) |
-| `nscde-verify` | `wayland/bin/` | Installation self-check |
-| `swaylock.conf` | `wayland/` | CDE lock screen theme |
-| `sfwbar` config | `wayland/sfwbar/` | Fallback panel (used if `nscde_paneld` is absent) |
+- all 39 FvwmScript scripts (26,724 lines) from the NsCDE tree run
+  without changes — Style Manager, WSM workspace switcher, applets,
+  dialogs;
+- **Wayland-native only**: no Xwayland, no X11 client code;
+- **labwc stays stock** (no fork): the compatibility layer only uses
+  public protocols (wlr-foreign-toplevel, ext-workspace-v1,
+  layer-shell) and signals.
 
-Bundled resources:
+## Architecture (planned)
 
-- `wayland/icons/` – FrontPanel icons converted to PNG (ready to use)
-- `wayland/backdrops/` – Desk1-Ankh backdrop as PNG
-- `icons-src/` – the original CDE XPM icon sources
-- `backdrops-src/` – the original CDE backdrop XPM library (168 pieces)
-- `palettes/` – all 82 NsCDE `.dp` palettes
-- `defaults/` – `Subpanels.actions`, `WSM.conf`, `FrontPanel.actions`
-  (panel data, same format as the X11 session)
+```
+login manager → nscde-wayland (bash) → labwc -C <conf>
+                                          │
+        fvwm-compatd ────────────────────┤ session daemon
+        · forks FvwmScript modules with the classic    │
+          argv pipe-fd handshake (fvwm3 protocol)      │
+        · synthesizes M_CONFIG_INFO (ImagePath,        │
+          Colorsets, *FvwmScript* lines)               │
+        · interprets the FVWM command subset used by   │
+          the scripts (Exec/Module/Read/InfoStore…)    │
+        · bridges foreign-toplevel/ext-workspace       │
+          events into module packets (M_MAP, …)        │
+        · hosts the FrontPanel (FrontPanel.actions /   │
+          Subpanels.actions)                           │
+                 │
+        libfvwmscript (C, ported from fvwm3)
+        · script.y / scanner.l / Instructions.c kept as-is
+        · X11 window layer rewritten: wayland-client +
+          xdg-shell (dialogs) — dialogs run as separate
+          processes speaking the real module protocol
+        · applets (MonthDay, CheckMail, WSM, FpLite) load
+          in-process into the panel host and render as
+          wl_subsurfaces — the only Wayland equivalent
+          of FvwmButtons Swallow
+        · rendering: cairo + Pango; XPM/PNG icons via
+          gdk-pixbuf
+```
+
+The Python/PyGTK panel that used to live in `lib/nscde_wayland/` has
+been removed; that approach is superseded by this port.
+
+## Current state
+
+Working today: session launcher, labwc configuration (CDE decorations,
+menus, keybindings), static Broica themerc, swaylock theme, autostart
+(wallpaper/notifications/idle-lock), helper scripts.
+
+**The compatibility layer is not implemented yet** — this repository
+currently provides the session scaffolding it will plug into.
+
+## Repository layout
+
+| Path | Purpose |
+|---|---|
+| `wayland/bin/` | `nscde-wayland` launcher, app-menu pipemenu filter, exit dialog, colorpicker, verifier |
+| `wayland/labwc/` | `rc.xml` / `menu.xml` / `autostart` / `environment` templates |
+| `wayland/theme/` | Openbox-style themerc (Broica) |
+| `wayland/icons/`, `wayland/backdrops/` | runtime PNG resources |
+| `icons-src/`, `backdrops-src/` | original CDE XPM sources (168 backdrops) |
+| `palettes/` | all 82 NsCDE `.dp` palettes |
+| `defaults/` | `FrontPanel.actions`, `Subpanels.actions`, `WSM.conf` — panel data, same format as the X11 session |
 
 ## Dependencies
 
 Fedora package names:
 
 ```
-labwc swaybg swaylock swayidle wofi wlrctl wtype python3-pywayland
-python3-gobject gtk3 gtk-layer-shell dunst grim slurp wl-clipboard
-imagemagick (for backdrop conversion and colour handling)
+labwc swaybg swaylock swayidle wofi wlrctl wtype grim slurp
+wl-clipboard dunst python3-pillow
 ```
-
-`sfwbar` is optional (fallback panel).
 
 ## Build and install
 
@@ -57,59 +88,34 @@ make                 # generate configs into build/
 sudo make install    # PREFIX=/usr/local by default
 ```
 
-Installs:
-
-- `$PREFIX/bin/nscde-wayland` and helper scripts
-- `$PREFIX/share/nscde-wayland/` (labwc/sfwbar configs, icons, palettes,
-  defaults, backdrops)
-- `$PREFIX/lib/nscde-wayland/` (panel, tray, style manager, MotifColors)
-- `$PREFIX/share/themes/NsCDE/openbox-3/themerc` (default theme)
-- `/usr/share/wayland-sessions/nscde-wayland.desktop` (login entry)
+Installs `$PREFIX/bin/nscde-wayland` + helpers, `$PREFIX/share/nscde-wayland/`
+(configs, icons, palettes, defaults, backdrops), the default Openbox
+theme and the display-manager session entry.
 
 Custom prefix: `make install PREFIX=/opt/nscde-wayland`.
 Staged install: `make install DESTDIR=/tmp/stage`.
 
 Then pick **NsCDE (Wayland)** in the display manager (SDDM/GDM).
 
-## Themes
-
-```sh
-nscde-theme -l                 # list palettes
-nscde-theme -p Broica          # generate + reload (labwc/paneld/swaybg/dunst)
-nscde-theme -p BlueNight
-```
-
-Generated files:
-
-- `~/.local/share/themes/NsCDE/openbox-3/themerc` (window decorations)
-- `~/.config/nscde-wayland/theme.json` (panel colours)
-- `~/.config/nscde-wayland/backdrop.color` (wallpaper fallback colour)
-- `~/.config/dunst/dunstrc` (urgency colours)
-
-The Color Style Manager (`nscde_paneld` palette button) offers the same
-palettes as clickable swatch cards.
-
-## Known limitations
-
-- **Workspace state is optimistic**: labwc 0.20 has no IPC and its
-  ext-workspace implementation exposes a single workspace; the Xwayland
-  root window has no EWMH desktop properties. The 2x2 WSM buttons switch
-  desktops via the keyboard binding (`wtype`) and update the highlight
-  locally. Switching desktops by keyboard or mouse wheel does not update
-  the highlight, and per-desktop wallpaper switching is not available.
-- Window borders use solid/gradient textures; the Motif 3D bevel is
-  approximated (panel buttons are drawn with full Motif bevelling).
-- The titlebar button layout is fixed by labwc to `menu:iconify,max`
-  (no close button, matching CDE).
-- The SNI tray owns `org.kde.StatusNotifierWatcher`; if another tray host
-  (e.g. plasmashell) already owns it, the panel simply shows no tray.
-
 ## Verification
 
 ```sh
-nscde-verify                   # 30+ installation checks
+nscde-verify        # installation self-check (files, deps, XML syntax)
 ```
 
-Acceptance in a real session: see the checklist in the previous section
-of the NsCDE project docs, or run the session and check the root menu
-(right-click), WSM switching, panel applets and `nscde-theme` switching.
+## Known limitations
+
+- Workspace state in labwc has no IPC; external control is limited to
+  protocols and signals. The compatd design works within these limits.
+- The Motif 3D bevel on window borders is approximated by labwc's
+  Openbox theme (solid/gradient textures only); FvwmScript panels draw
+  the full bevel themselves.
+- Titlebar button layout is fixed to `menu:iconify,max` (no close
+  button — matches CDE).
+
+## Design documents
+
+- `docs/wayland-port-plan.md` — historical implementation log of the
+  earlier Python-based port (phases 0-5, findings R1-R23). The protocol
+  findings (labwc `-C`, menu.xml restrictions, ext-workspace status)
+  still apply; the Python panel route is retired.

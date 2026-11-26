@@ -5,9 +5,9 @@
 # Licence: GPLv3
 #
 
-# NsCDE Wayland autostart (labwc). Phase 0: wallpaper and notification
-# daemon only. Front panel, workspace monitor and per-desktop backdrops
-# are added in later phases.
+# NsCDE Wayland autostart (labwc). Wallpaper and notification daemon.
+# The FrontPanel / FvwmScript compatibility layer (fvwm-compatd) is not
+# part of this tree yet; see README.md for the roadmap.
 
 # Backdrop: the CDE Desk1-Ankh pattern used by the X11 session (tiled),
 # regenerated from the user's backer if needed. Falls back to the themed
@@ -32,14 +32,8 @@ else
    swaybg -c "$BACKDROP_COLOR" &
 fi
 
-# Front panel: self-drawn nscde_paneld, sfwbar as fallback.
-export NSCDE_WAYLAND_ICONS="@DATADIR@/icons"
-if [ -f "@LIBDIR@/panel.py" ]; then
-   python3 "@LIBDIR@/panel.py" &
-elif command -v sfwbar >/dev/null 2>&1; then
-   sfwbar -f "@DATADIR@/sfwbar/sfwbar.config" \
-          -c "@DATADIR@/sfwbar/panel.css" &
-fi
+# Front panel: the FvwmScript compatibility layer (fvwm-compatd) will
+# host the FrontPanel; until it lands there is no panel.
 
 # Idle handling: lock the screen after 5 minutes, lock before sleep.
 if command -v swayidle >/dev/null 2>&1; then

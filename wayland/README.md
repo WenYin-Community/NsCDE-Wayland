@@ -1,5 +1,12 @@
 # NsCDE on Wayland (labwc)
 
+> **Historical document.** This README describes the retired
+> Python/PyGTK panel port (nscde_paneld, sfwbar fallback, nscde-theme).
+> That code has been removed from the repository. The current direction
+> is the FvwmScript compatibility layer (fvwm-compatd + libfvwmscript)
+> — see the top-level `README.md` and `AGENTS.md`. The labwc protocol
+> findings below (troubleshooting section) remain valid.
+
 Wayland session for NsCDE, built around the **labwc** stacking compositor.
 It reimplements the CDE look and feel natively: Motif window decorations,
 the FrontPanel (self-drawn `nscde_paneld`), the workspace switcher, the

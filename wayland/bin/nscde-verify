@@ -9,7 +9,6 @@
 # session (or any shell) to check files, dependencies and config syntax.
 
 WAYLAND_DATADIR="${NSCDE_WAYLAND_DATADIR:-@DATADIR@}"
-WAYLAND_LIBDIR="${NSCDE_WAYLAND_LIBDIR:-@LIBDIR@}"
 NSCDE_BINDIR="${NSCDE_BINDIR:-/usr/local/bin}"
 NSCDE_THEMEDIR="${NSCDE_THEMEDIR:-/usr/local/share/themes/NsCDE/openbox-3}"
 
@@ -31,12 +30,10 @@ check_cmd() {
 
 echo "NsCDE Wayland installation check"
 echo "  DATADIR=$WAYLAND_DATADIR"
-echo "  LIBDIR=$WAYLAND_LIBDIR"
 echo ""
 
 echo "Binaries:"
 check_file "$NSCDE_BINDIR/nscde-wayland"  "session launcher"
-check_file "$NSCDE_BINDIR/nscde-theme"    "theme generator"
 check_file "$NSCDE_BINDIR/nscde-app-menu" "applications pipemenu"
 check_file "$NSCDE_BINDIR/nscde-exit"     "exit dialog"
 check_file "$NSCDE_BINDIR/nscde-colorpicker" "colorpicker"
@@ -53,10 +50,7 @@ check_file "/usr/share/wayland-sessions/nscde-wayland.desktop" "display-manager 
 echo ""
 
 echo "Panel:"
-check_file "$WAYLAND_LIBDIR/panel.py"   "nscde_paneld"
-check_file "$WAYLAND_LIBDIR/tray.py"    "SNI tray"
-check_file "$WAYLAND_LIBDIR/stylemgr.py" "style manager"
-check_dir  "$WAYLAND_DATADIR/icons"                  "panel icons"
+check_dir  "$WAYLAND_DATADIR/icons"                  "panel icons (future compatd)"
 echo ""
 
 echo "Dependencies:"
@@ -66,10 +60,10 @@ done
 echo ""
 
 echo "Python:"
-if python3 -c 'import gi; gi.require_version("Gtk","3.0"); gi.require_version("GtkLayerShell","0.1")' 2>/dev/null; then
-   pass "PyGObject GTK3 + GtkLayerShell"
+if python3 -c 'import PIL' 2>/dev/null; then
+   pass "Pillow (nscde-colorpicker)"
 else
-   bad "PyGObject GTK3 + GtkLayerShell"
+   bad "Pillow (nscde-colorpicker)"
 fi
 if python3 -c 'import pywayland' 2>/dev/null; then
    pass "pywayland (ext-workspace ready)"

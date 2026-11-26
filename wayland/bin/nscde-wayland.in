@@ -29,8 +29,6 @@ fi
 export NSCDE_OS=$(uname -s)
 export NSCDE_ROOT=@PREFIX@
 export NSCDE_WAYLAND_DATADIR=@DATADIR@
-export NSCDE_WAYLAND_LIBDIR=@LIBDIR@
-export NSCDE_TOOLSDIR=@NSCDE_TOOLSDIR@
 export FVWM_USERDIR="${HOME}/.NsCDE"
 
 # Default palette (Broica matches the classic NsCDE preview look)
