@@ -195,3 +195,42 @@ after-init widget 10 hidden=1 ...            ← Hidden 生效
 **更新后的剩余**：P1-11（TextField 控件 + ChangeValue + GetTitle/GetValue）、
 P1-12/P1-13（Schedule 真正执行、alias/M_STRING 入站、ChangeColorset）、
 P1-14（SendToScript，Phase 3 前置），以及 ExecDialog。
+
+## 8. P1-11 实施结果（2026-11-26，已完成 ✅）
+
+**实现**：
+
+- **TextField 控件**：
+  - 渲染：下沉输入框（上/左 shadow、下/右 hilite，2px）、内部背景、
+    文本裁剪绘制、聚焦时 1px 光标（位置由前缀文本宽度计算）；
+  - 自动增高：`h = font_h + 10`、`w >= text_w + 40`（fvwm3 TextField.c
+    初始化规则）；
+  - 交互：点击聚焦并按点击 x 计算光标字节位置；键盘编辑
+    （字符输入/Backspace/Delete/Left/Right/Home/End，UTF-8 边界安全）；
+    脚本 `Key` 绑定优先于控件编辑（fvwm3 CheckBinding 语义）；
+- **ChangeValue**：设置 TextField 光标位置（越界钳制到文本长度，
+  InputForm 的 228 → 4）；
+- **GetTitle / GetValue**：控件文本 / 光标位置读取；
+- **测试钩子**：`NSCDE_POC_AUTOFOCUS` + `NSCDE_POC_AUTOTEXT`
+  （启动后聚焦并注入文本，走同一编辑路径）；
+- **compatd**：`InfoStoreAdd` 值裁剪双引号（InputForm 生成的命令带引号）。
+
+**实测证据**（InputForm，args `Prompt Seed InputDemo stdalone Nop Nop`）：
+
+```
+ChangeValue 2 = 4
+after-init widget 2 ... size=230x33 ... colorset=20 value=4
+截图：下沉输入框（colorset 20 背景）+ 白色 Seed（bg=6336 / light=622 像素）
+autotext: widget 2 title='SeedTyped' value=9
+Do -> InfoStoreAdd inputform.text "SeedTyped"
+compatd: InfoStoreAdd inputform.text=SeedTyped
+no modules left, exiting            ← OK 分支最终 Quit
+合成脚本：InfoStoreAdd p1_11.value=2 / p1_11.title=abc   ← GetValue/GetTitle
+```
+
+- 八项验收全绿（新增 `p1-11-textfield.sh`）：`phase 0`、`p1-1`、`p1-2`、
+  `p1-6`、`p1-8`、`p1-9`、`p1-10`、`p1-11`。
+
+**剩余**：P1-12/P1-13（Schedule 真正执行、模块 alias=脚本基名、入站
+M_STRING 解析、ChangeColorset）、P1-14（SendToScript，Phase 3 前置）、
+ExecDialog。

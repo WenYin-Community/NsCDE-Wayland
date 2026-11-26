@@ -1,0 +1,25 @@
+#
+# P1-11 synthetic case: GetValue/GetTitle on a TextField.
+#
+WindowTitle {GetValue Test}
+WindowSize 200 60
+
+Init
+Begin
+   ChangeValue 2 2
+   Do {InfoStoreAdd p1_11.value "} (GetValue 2) {"}
+   Do {InfoStoreAdd p1_11.title "} (GetTitle 2) {"}
+End
+
+Widget 2
+   Property
+   Size 150 20
+   Position 10 10
+   Type TextField
+   Title {abc}
+   Main
+      Case message of
+      SingleClic :
+      Begin
+      End
+End

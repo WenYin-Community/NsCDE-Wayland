@@ -449,9 +449,24 @@ static void execute_command(const char *command)
 			if (value[0] == '\0') {
 				snprintf(value, sizeof(value), "1");
 			}
+			char *v;
+
 			config_expand(&config, value, expanded, sizeof(expanded));
-			config_info_set(&config, key, expanded);
-			log_msg("InfoStoreAdd %s=%s", key, expanded);
+			v = expanded;
+			while (isspace((unsigned char)*v)) {
+				v++;
+			}
+			{
+				size_t len = strlen(v);
+
+				if (len >= 2 && v[0] == '"' &&
+				    v[len - 1] == '"') {
+					v[len - 1] = '\0';
+					v++;
+				}
+			}
+			config_info_set(&config, key, v);
+			log_msg("InfoStoreAdd %s=%s", key, v);
 		}
 		return;
 	}

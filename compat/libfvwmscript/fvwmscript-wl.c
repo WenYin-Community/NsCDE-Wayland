@@ -125,6 +125,7 @@ struct widget {
 	int no_focus;
 	int hidden;
 	int colorset; /* -1 = inherit window colorset */
+	int value; /* TextField caret byte offset */
 	struct event_case cases[MAX_CASES];
 	int ncases;
 };
@@ -198,6 +199,7 @@ struct state {
 	/* input */
 	double pointer_x;
 	double pointer_y;
+	int focused_widget; /* widget id, -1 = none */
 
 	/* icon cache */
 	struct icon_entry icons[MAX_ICON_CACHE];
@@ -218,6 +220,7 @@ struct state {
 /* Evaluator entry points used by both the Init interpreter and the
  * event dispatcher (definitions live in the Init execution section). */
 static char *eval_expr(struct state *s, const char *expr);
+static int eval_int(struct state *s, const char *expr);
 
 /* --- small utilities -------------------------------------------------- */
 
@@ -1346,13 +1349,38 @@ static void apply_widget_autosize(struct state *s)
 		int icon_h = 0;
 		int has_icon;
 
-		if (w->type != WT_PUSHBUTTON && w->type != WT_ITEMDRAW) {
+		if (w->type != WT_PUSHBUTTON && w->type != WT_ITEMDRAW &&
+		    w->type != WT_TEXTFIELD) {
 			continue;
 		}
 		font_h = font_pixel_height(font);
 		has_icon = w->icon[0] != '\0' &&
 			icon_size(s, w->icon, &icon_w, &icon_h) == 0;
 
+		if (w->type == WT_TEXTFIELD) {
+			int tw = text_pixel_width(font, title) + 40;
+
+			w->h = font_h + 10;
+			if (w->w < tw) {
+				w->w = tw;
+			}
+			if (w->value > (int)strlen(w->title)) {
+				w->value = (int)strlen(w->title);
+			}
+			continue;
+		}
+		if (w->type == WT_TEXTFIELD) {
+			int tw = text_pixel_width(font, title) + 40;
+
+			w->h = font_h + 10;
+			if (w->w < tw) {
+				w->w = tw;
+			}
+			if (w->value > (int)strlen(w->title)) {
+				w->value = (int)strlen(w->title);
+			}
+			continue;
+		}
 		if (w->type == WT_PUSHBUTTON) {
 			if (!has_icon) {
 				if (w->h < font_h + 12) {
@@ -1444,6 +1472,107 @@ static void draw_text(cairo_t *cr, int x, int y, int w, int h,
 	g_object_unref(layout);
 }
 
+/* Byte offset for a pixel position inside a TextField. */
+static int textfield_offset_from_x(struct state *s, struct widget *w,
+	double x)
+{
+	const char *font = w->font[0] != '\0' ? w->font : s->default_font;
+	int len = (int)strlen(w->title);
+	int best = 0;
+	int best_dist = 1 << 30;
+	int i;
+
+	for (i = 0; i <= len; i++) {
+		char prefix[256];
+		int width;
+		int dist;
+
+		if (i >= (int)sizeof(prefix)) {
+			break;
+		}
+		memcpy(prefix, w->title, (size_t)i);
+		prefix[i] = '\0';
+		width = text_pixel_width(font, prefix);
+		dist = (int)(x - (w->x + 4 + width));
+		if (dist < 0) {
+			dist = -dist;
+		}
+		if (dist < best_dist) {
+			best_dist = dist;
+			best = i;
+		}
+	}
+	return best;
+}
+
+static int textfield_caret_x(struct state *s, struct widget *w)
+{
+	const char *font = w->font[0] != '\0' ? w->font : s->default_font;
+	char prefix[256];
+	int len = (int)strlen(w->title);
+	int value = w->value;
+
+	if (value < 0) {
+		value = 0;
+	}
+	if (value > len) {
+		value = len;
+	}
+	if (value >= (int)sizeof(prefix)) {
+		value = (int)sizeof(prefix) - 1;
+	}
+	memcpy(prefix, w->title, (size_t)value);
+	prefix[value] = '\0';
+	return w->x + 4 + text_pixel_width(font, prefix);
+}
+
+static void draw_textfield(struct state *s, cairo_t *cr, struct widget *w,
+	struct colorset *cs)
+{
+	const char *font = w->font[0] != '\0' ? w->font : s->default_font;
+	int font_h = font_pixel_height(font);
+	int value;
+
+	/* sunken border: shadow top/left, hilite bottom/right */
+	set_color(cr, cs->shadow);
+	cairo_rectangle(cr, w->x, w->y, w->w, 2);
+	cairo_fill(cr);
+	cairo_rectangle(cr, w->x, w->y, 2, w->h);
+	cairo_fill(cr);
+	set_color(cr, cs->hilite);
+	cairo_rectangle(cr, w->x, w->y + w->h - 2, w->w, 2);
+	cairo_fill(cr);
+	cairo_rectangle(cr, w->x + w->w - 2, w->y, 2, w->h);
+	cairo_fill(cr);
+	/* inner background */
+	set_color(cr, cs->bg);
+	cairo_rectangle(cr, w->x + 2, w->y + 2, w->w - 4, w->h - 4);
+	cairo_fill(cr);
+	/* text, clipped to the inner area */
+	cairo_save(cr);
+	cairo_rectangle(cr, w->x + 2, w->y + 2, w->w - 4, w->h - 4);
+	cairo_clip(cr);
+	draw_text(cr, w->x + 4, w->y + 2, w->w - 8, w->h - 4, w->title,
+		ALIGN_LEFT, cs->fg, font);
+	cairo_restore(cr);
+	/* caret */
+	value = w->value;
+	if (value < 0) {
+		value = 0;
+	}
+	if (value > (int)strlen(w->title)) {
+		value = (int)strlen(w->title);
+	}
+	if (s->focused_widget == w->id) {
+		int caret_x = textfield_caret_x(s, w);
+		int top = w->y + (w->h - font_h) / 2;
+
+		set_color(cr, cs->fg);
+		cairo_rectangle(cr, caret_x, top, 1, font_h);
+		cairo_fill(cr);
+	}
+}
+
 static struct colorset *widget_colorset(struct state *s, struct widget *w)
 {
 	if (w->colorset >= 0 && w->colorset < 256 &&
@@ -1530,6 +1659,9 @@ static void draw_frame(struct state *s, cairo_t *cr)
 			break;
 		case WT_ITEMDRAW:
 			draw_widget_icon(cr, s, w, cs, 0);
+			break;
+		case WT_TEXTFIELD:
+			draw_textfield(s, cr, w, cs);
 			break;
 		case WT_RECTANGLE:
 			/* Sunken separator: shadow top line, hilite below. */
@@ -1687,7 +1819,83 @@ static int mods_match(struct state *s, unsigned int mods)
 	return 1;
 }
 
-static void dispatch_key(struct state *s, unsigned int keysym)
+static void textfield_insert(struct widget *w, const char *text)
+{
+	int len = (int)strlen(w->title);
+	int ins = (int)strlen(text);
+
+	if (ins <= 0 || len + ins >= (int)sizeof(w->title)) {
+		return;
+	}
+	if (w->value < 0) {
+		w->value = 0;
+	}
+	if (w->value > len) {
+		w->value = len;
+	}
+	memmove(w->title + w->value + ins, w->title + w->value,
+		(size_t)(len - w->value + 1));
+	memcpy(w->title + w->value, text, (size_t)ins);
+	w->value += ins;
+}
+
+static void textfield_delete_before(struct widget *w)
+{
+	int len = (int)strlen(w->title);
+	int start;
+
+	if (w->value <= 0 || len == 0) {
+		return;
+	}
+	start = w->value - 1;
+	while (start > 0 && ((unsigned char)w->title[start] & 0xC0) == 0x80) {
+		start--;
+	}
+	memmove(w->title + start, w->title + w->value,
+		(size_t)(len - w->value + 1));
+	w->value = start;
+}
+
+static void textfield_delete_at(struct widget *w)
+{
+	int len = (int)strlen(w->title);
+	int end;
+
+	if (w->value >= len || len == 0) {
+		return;
+	}
+	end = w->value + 1;
+	while (end < len && ((unsigned char)w->title[end] & 0xC0) == 0x80) {
+		end++;
+	}
+	memmove(w->title + w->value, w->title + end,
+		(size_t)(len - end + 1));
+}
+
+static void textfield_move(struct widget *w, int direction)
+{
+	int len = (int)strlen(w->title);
+
+	if (direction < 0) {
+		if (w->value > 0) {
+			w->value--;
+			while (w->value > 0 &&
+			    ((unsigned char)w->title[w->value] & 0xC0) == 0x80) {
+				w->value--;
+			}
+		}
+	} else {
+		if (w->value < len) {
+			w->value++;
+			while (w->value < len &&
+			    ((unsigned char)w->title[w->value] & 0xC0) == 0x80) {
+				w->value++;
+			}
+		}
+	}
+}
+
+static int dispatch_key(struct state *s, unsigned int keysym)
 {
 	int i;
 
@@ -1706,8 +1914,54 @@ static void dispatch_key(struct state *s, unsigned int keysym)
 		if (w != NULL) {
 			dispatch_signal(s, w, b->signal);
 		}
+		return 1;
+	}
+	return 0;
+}
+
+/* Feed an unbound key press to the focused TextField. */
+static void textfield_key(struct state *s, uint32_t key)
+{
+	struct widget *w;
+	char buf[32];
+	int n;
+
+	if (s->focused_widget < 0) {
 		return;
 	}
+	w = widget_by_id(s, s->focused_widget);
+	if (w == NULL || w->type != WT_TEXTFIELD) {
+		return;
+	}
+	switch (xkb_state_key_get_one_sym(s->xkb_state, key + 8)) {
+	case XKB_KEY_BackSpace:
+		textfield_delete_before(w);
+		break;
+	case XKB_KEY_Delete:
+		textfield_delete_at(w);
+		break;
+	case XKB_KEY_Left:
+		textfield_move(w, -1);
+		break;
+	case XKB_KEY_Right:
+		textfield_move(w, 1);
+		break;
+	case XKB_KEY_Home:
+		w->value = 0;
+		break;
+	case XKB_KEY_End:
+		w->value = (int)strlen(w->title);
+		break;
+	default:
+		n = xkb_state_key_get_utf8(s->xkb_state, key + 8, buf,
+			sizeof(buf));
+		if (n > 0 && (unsigned char)buf[0] >= 0x20 &&
+		    (unsigned char)buf[0] != 0x7f) {
+			textfield_insert(w, buf);
+		}
+		break;
+	}
+	commit_frame(s);
 }
 
 /* --- Init execution: variables and expressions (P1-2) ---------------- */
@@ -1895,6 +2149,7 @@ static char *get_output(const char *cmd, int line, int col)
 }
 
 static char *eval_expr(struct state *s, const char *expr);
+static int eval_int(struct state *s, const char *expr);
 static char *eval_function(struct state *s, const char *inner);
 
 static char *eval_function(struct state *s, const char *inner)
@@ -1927,6 +2182,16 @@ static char *eval_function(struct state *s, const char *inner)
 		}
 	} else if (strcasecmp(name, "GetLastString") == 0) {
 		result = strdup(s->script.last_string);
+	} else if (strcasecmp(name, "GetTitle") == 0 && nargs >= 1) {
+		struct widget *w = widget_by_id(s, eval_int(s, args[0]));
+
+		result = strdup(w != NULL ? w->title : "");
+	} else if (strcasecmp(name, "GetValue") == 0 && nargs >= 1) {
+		struct widget *w = widget_by_id(s, eval_int(s, args[0]));
+		char value[32];
+
+		snprintf(value, sizeof(value), "%d", w != NULL ? w->value : 0);
+		result = strdup(value);
 	} else if (strcasecmp(name, "GetOutput") == 0 && nargs >= 3) {
 		char *cmd = eval_expr(s, args[0]);
 		char *line_s = eval_expr(s, args[1]);
@@ -2213,7 +2478,7 @@ static int eval_condition(struct state *s, const char *cond)
 }
 
 static void dispatch_signal(struct state *s, struct widget *w, int signal);
-static void dispatch_key(struct state *s, unsigned int keysym);
+static int dispatch_key(struct state *s, unsigned int keysym);
 
 static void exec_script_statement(struct state *s, const char *line)
 {
@@ -2380,6 +2645,22 @@ static void exec_script_statement(struct state *s, const char *line)
 				sc->window_title : sc->title);
 		}
 		log_msg("init: ChangeWindowTitle = '%s'", sc->window_title);
+	} else if (strcasecmp(name, "ChangeValue") == 0 && nargs >= 2) {
+		struct widget *w = widget_by_id(s, eval_int(s, args[0]));
+
+		if (w != NULL) {
+			int value = eval_int(s, args[1]);
+			int len = (int)strlen(w->title);
+
+			if (value < 0) {
+				value = 0;
+			}
+			if (value > len) {
+				value = len;
+			}
+			w->value = value;
+			log_msg("ChangeValue %d = %d", w->id, w->value);
+		}
 	} else if (strcasecmp(name, "ChangePosition") == 0 && nargs >= 3) {
 		struct widget *w = widget_by_id(s, eval_int(s, args[0]));
 
@@ -2541,9 +2822,9 @@ static void dump_after_init(const struct script *sc)
 		const struct widget *w = &sc->widgets[i];
 
 		log_msg("dump: after-init widget %d hidden=%d title='%s' "
-			"pos=%d,%d size=%dx%d font='%s' colorset=%d",
+			"pos=%d,%d size=%dx%d font='%s' colorset=%d value=%d",
 			w->id, w->hidden, w->title, w->x, w->y, w->w, w->h,
-			w->font, w->colorset);
+			w->font, w->colorset, w->value);
 	}
 	for (i = 0; i < sc->nvars; i++) {
 		log_msg("dump: after-init var $%s='%s'", sc->vars[i].name,
@@ -2688,6 +2969,12 @@ static void pointer_button(void *data, struct wl_pointer *pointer,
 	}
 	if (button_state == WL_POINTER_BUTTON_STATE_PRESSED) {
 		w = widget_at(s, s->pointer_x, s->pointer_y);
+		if (w != NULL && w->type == WT_TEXTFIELD) {
+			s->focused_widget = w->id;
+			w->value = textfield_offset_from_x(s, w, s->pointer_x);
+		} else {
+			s->focused_widget = -1;
+		}
 		if (w != NULL) {
 			s->script.pressed_widget = w->id;
 			commit_frame(s);
@@ -2835,9 +3122,10 @@ static void keyboard_key(void *data, struct wl_keyboard *keyboard,
 		xkb_keysym_t sym = xkb_state_key_get_one_sym(s->xkb_state,
 			key + 8);
 
-		if (sym != XKB_KEY_NoSymbol) {
-			dispatch_key(s, sym);
+		if (sym != XKB_KEY_NoSymbol && dispatch_key(s, sym)) {
+			return;
 		}
+		textfield_key(s, key);
 	}
 }
 
@@ -3129,6 +3417,23 @@ int main(int argc, char **argv)
 		return 1;
 	}
 	execute_init(&s);
+	{
+		const char *auto_focus = getenv("NSCDE_POC_AUTOFOCUS");
+		const char *auto_text = getenv("NSCDE_POC_AUTOTEXT");
+
+		if (auto_focus != NULL) {
+			struct widget *w = widget_by_id(&s, atoi(auto_focus));
+
+			if (w != NULL && w->type == WT_TEXTFIELD) {
+				s.focused_widget = w->id;
+				if (auto_text != NULL) {
+					textfield_insert(w, auto_text);
+				}
+				log_msg("autotext: widget %d title='%s' value=%d",
+					w->id, w->title, w->value);
+			}
+		}
+	}
 	dump_after_init(&s.script);
 	compat_send_finished_startup(s.to_fvwm);
 
