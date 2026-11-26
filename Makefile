@@ -102,3 +102,4 @@ test-compat: compat
 	compat/test/execdialog-gate.sh
 	compat/test/p2-1-parser.sh
 	compat/test/p2-2-dual-parse.sh
+	compat/test/scripts-smoke.sh

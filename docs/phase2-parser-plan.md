@@ -307,3 +307,40 @@ WSM-6、WSM-8、WsPgMgr。
 **Phase 2 门槛状态**：解析器已由生成实现接管（默认），39 脚本解析
 37 匹配 + 1 已知缺陷 + 1 语法拒绝；全控件移植（P2-4）与 39 脚本启动
 冒烟矩阵为下一步。
+
+## 12. P2-4 实施结果（2026-11-26，已完成 ✅）
+
+**控件移植**（渲染 + 基础交互）：
+
+| 控件 | 实现 |
+|---|---|
+| `List` / `Menu` | 选项按 `\|` 分割逐行渲染；选中行高亮；点击按行号更新 `value` |
+| `RadioButton` | 圆形单选钮 + 选中实心点；点击置 1 并发 `SingleClic` |
+| `PopupMenu` | 按钮 + 下箭头 + 当前选项文本；点击发 `SingleClic`（弹出列表交互留 Phase 3） |
+| `HScrollBar` / `VScrollBar` | 轨道 + 按 `value/value_min/value_max` 比例定位的滑块；点击按比例更新 value |
+| `HDipstick` / `VDipstick` | 带浮雕刻度的进度条 |
+| `MiniScroll` | 复用垂直滚动条渲染/交互 |
+| `SwallowExec` | 占位框 + `(swallow)` 文本（跨进程嵌入协议级不可行，按方案 C1 留面板宿主） |
+
+同时：生成解析器模型补齐 `value2/value3 → value_min/value_max` 映射；
+新增 `NSCDE_POC_AUTOEXIT_MS` 测试钩子（定时干净退出）。
+
+**39 脚本启动冒烟矩阵**：`compat/test/scripts-smoke.sh`
+
+- 单一 headless labwc 会话、沙箱 HOME、每脚本 `AUTOEXIT=700ms`；
+- 判定：模块完成 handshake 且窗口 ready（或 Init 中干净 Quit）；
+- 结果：**`smoke: total=39 window=39 quit_in_init=0 failed=0`**
+  （DefaultApps 经手写解析器回退后同样正常启动）。
+
+**Phase 2 门槛评估**：
+
+- ✅ 生成解析器为默认解析路径（唯一例外 DefaultApps 因 vendor 语法
+  缺陷回退手写解析器，修复脚本后即可移除回退）；
+- ✅ 39 脚本全部解析/启动（38 由 fvwm 解析器、1 由回退路径）；
+- ✅ 冒烟矩阵 ≥20 脚本启动 → 实际 39/39；
+- 残余：`Loop/While` 未桥接、PopupMenu 弹出交互、原生 TabCom 分派、
+  两处 vendor 脚本缺陷（DefaultApps/StyleMgr）——均不阻塞进入 Phase 3。
+
+**下一动作（Phase 3）**：FrontPanel 宿主 + applet 进程内 wl_subsurface
+嵌入（C1 方案）、命令全覆盖（Restart/Style/Read/PipeRead 等）与
+39 脚本交互级回归。

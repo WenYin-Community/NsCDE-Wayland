@@ -660,3 +660,11 @@ labwc 源码并做 Phase 0 复测，**根因已定位：旧 `rc.xml.in` 把 `<de
   十七项功能验收在 fvwm 引擎下全绿；P2-2 复跑
   `matched=37 known=1 trunc=0 semantic=0`（StyleMgr 为 vendor 缺括号
   缺陷）。残余：Loop/While 未桥接、原生 Bloc 分派留 Phase 3。
+- ✅ **P2-4 + Phase 2 收尾（2026-11-26）**：剩余控件移植（List/Menu/
+  RadioButton/PopupMenu/H·VScrollBar/HDipstick·VDipstick/MiniScroll/
+  SwallowExec 占位）+ 值域映射 + 点击交互；`NSCDE_POC_AUTOEXIT_MS`
+  钩子；**39 脚本启动冒烟矩阵 39/39 通过**
+  （`smoke: total=39 window=39 quit_in_init=0 failed=0`）。Phase 2 门槛
+  达成：生成解析器为默认路径（DefaultApps 因 vendor 语法缺陷回退），
+  39 脚本全部启动。残余：Loop/While、PopupMenu 弹出交互、TabCom 原生
+  分派、两处 vendor 缺陷 → Phase 3 处理。

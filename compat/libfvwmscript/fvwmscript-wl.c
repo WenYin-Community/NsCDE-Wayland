@@ -214,6 +214,7 @@ struct state {
 
 	/* autotrigger (headless tests) */
 	int autotrigger_ms;
+	int autoexit_ms;
 	int autowidget_id; /* -1 = first widget */
 	char autokey[64];
 	int test_mods_active;
@@ -1604,6 +1605,217 @@ static void draw_textfield(struct state *s, cairo_t *cr, struct widget *w,
 	}
 }
 
+
+static int count_options(const char *title)
+{
+	int n = 1;
+	const char *p;
+
+	if (title == NULL || *title == '\0') {
+		return 0;
+	}
+	for (p = title; *p != '\0'; p++) {
+		if (*p == '|') {
+			n++;
+		}
+	}
+	return n;
+}
+
+static void option_text(const char *title, int index, char *out,
+	size_t outsz)
+{
+	const char *p = title;
+	int i = 0;
+
+	out[0] = '\0';
+	if (title == NULL) {
+		return;
+	}
+	while (i < index && *p != '\0') {
+		if (*p == '|') {
+			i++;
+		}
+		p++;
+	}
+	{
+		size_t n = 0;
+
+		while (p[n] != '\0' && p[n] != '|' && n + 1 < outsz) {
+			out[n] = p[n];
+			n++;
+		}
+		out[n] = '\0';
+	}
+}
+
+static void draw_option_list(struct state *s, cairo_t *cr,
+	struct widget *w, struct colorset *cs, int framed)
+{
+	const char *font = w->font[0] != '\0' ? w->font : s->default_font;
+	int font_h = font_pixel_height(font);
+	int n = count_options(w->title);
+	int i;
+
+	if (framed) {
+		/* menu-style raised body */
+		draw_bevel(cr, w->x, w->y, w->w, w->h, 0, cs->bg,
+			cs->hilite, cs->shadow);
+	} else {
+		/* list-style sunken body */
+		set_color(cr, cs->shadow);
+		cairo_rectangle(cr, w->x, w->y, w->w, 2);
+		cairo_fill(cr);
+		cairo_rectangle(cr, w->x, w->y, 2, w->h);
+		cairo_fill(cr);
+		set_color(cr, cs->hilite);
+		cairo_rectangle(cr, w->x, w->y + w->h - 2, w->w, 2);
+		cairo_fill(cr);
+		cairo_rectangle(cr, w->x + w->w - 2, w->y, 2, w->h);
+		cairo_fill(cr);
+		set_color(cr, cs->bg);
+		cairo_rectangle(cr, w->x + 2, w->y + 2, w->w - 4, w->h - 4);
+		cairo_fill(cr);
+	}
+	cairo_save(cr);
+	cairo_rectangle(cr, w->x + 2, w->y + 2, w->w - 4, w->h - 4);
+	cairo_clip(cr);
+	for (i = 0; i < n; i++) {
+		char text[512];
+		int ty = w->y + 2 + i * font_h;
+
+		if (ty + font_h > w->y + w->h) {
+			break;
+		}
+		option_text(w->title, i, text, sizeof(text));
+		if (i == w->value) {
+			set_color(cr, cs->hilite);
+			cairo_rectangle(cr, w->x + 2, ty, w->w - 4, font_h);
+			cairo_fill(cr);
+		}
+		draw_text(cr, w->x + 6, ty, w->w - 12, font_h, text,
+			ALIGN_LEFT, cs->fg, font);
+	}
+	cairo_restore(cr);
+}
+
+static void draw_radio(struct state *s, cairo_t *cr, struct widget *w,
+	struct colorset *cs, int pressed)
+{
+	const char *label = w->locale_title[0] != '\0' ?
+		w->locale_title : w->title;
+	const char *font = w->font[0] != '\0' ? w->font : s->default_font;
+	int h = w->h;
+	int cx = w->x + h / 2;
+	int cy = w->y + h / 2;
+	int r = h / 2 - 2;
+
+	draw_bevel(cr, w->x, w->y, h, h, pressed, cs->bg, cs->hilite,
+		cs->shadow);
+	set_color(cr, cs->shadow);
+	cairo_set_line_width(cr, 1);
+	cairo_arc(cr, cx, cy, r, 0, 2 * 3.14159265358979);
+	cairo_stroke(cr);
+	if (w->value) {
+		set_color(cr, cs->fg);
+		cairo_arc(cr, cx, cy, r * 0.45, 0, 2 * 3.14159265358979);
+		cairo_fill(cr);
+	}
+	if (label[0] != '\0') {
+		draw_text(cr, w->x + (int)(h * 1.3), w->y,
+			w->w - (int)(h * 1.3), h, label, ALIGN_LEFT, cs->fg,
+			font);
+	}
+}
+
+static int scrollbar_range(struct widget *w, int *low, int *high)
+{
+	*low = w->value_min;
+	*high = w->value_max;
+	if (*high <= *low) {
+		*high = *low + 10;
+	}
+	return *high - *low;
+}
+
+static void draw_scrollbar(struct state *s, cairo_t *cr, struct widget *w,
+	struct colorset *cs, int vertical)
+{
+	int low;
+	int high;
+	int range = scrollbar_range(w, &low, &high);
+	int value = w->value;
+	int length = vertical ? w->h : w->w;
+	int track = (vertical ? w->h : w->w) - 4;
+	int thumb = 16;
+	int pos;
+
+	if (vertical && length < 8) {
+		length = 8;
+	}
+	if (!vertical && length < 8) {
+		length = 8;
+	}
+	if (track < thumb) {
+		track = thumb;
+	}
+	pos = (int)((long)(track - thumb) * (value - low) / range);
+
+	/* track */
+	draw_bevel(cr, w->x, w->y, w->w, w->h, 0, cs->bg, cs->shadow,
+		cs->hilite);
+	/* thumb */
+	if (vertical) {
+		draw_bevel(cr, w->x + 2, w->y + 2 + pos, w->w - 4, thumb, 0,
+			cs->bg, cs->hilite, cs->shadow);
+	} else {
+		draw_bevel(cr, w->x + 2 + pos, w->y + 2, thumb, w->h - 4, 0,
+			cs->bg, cs->hilite, cs->shadow);
+	}
+	(void)s;
+}
+
+static void draw_dipstick(struct state *s, cairo_t *cr, struct widget *w,
+	struct colorset *cs, int vertical)
+{
+	int low;
+	int high;
+	int range = scrollbar_range(w, &low, &high);
+	int fraction = (w->value - low) * 100 / range;
+
+	if (fraction < 0) {
+		fraction = 0;
+	}
+	if (fraction > 100) {
+		fraction = 100;
+	}
+	draw_bevel(cr, w->x, w->y, w->w, w->h, 0, cs->bg, cs->shadow,
+		cs->hilite);
+	set_color(cr, cs->fg);
+	if (vertical) {
+		int fill = (w->h - 4) * fraction / 100;
+
+		cairo_rectangle(cr, w->x + 2, w->y + w->h - 2 - fill,
+			w->w - 4, fill);
+	} else {
+		int fill = (w->w - 4) * fraction / 100;
+
+		cairo_rectangle(cr, w->x + 2, w->y + 2, fill, w->h - 4);
+	}
+	cairo_fill(cr);
+	(void)s;
+}
+
+static void draw_swallow_placeholder(struct state *s, cairo_t *cr,
+	struct widget *w, struct colorset *cs)
+{
+	draw_bevel(cr, w->x, w->y, w->w, w->h, 0, cs->bg, cs->shadow,
+		cs->hilite);
+	draw_text(cr, w->x, w->y, w->w, w->h, "(swallow)",
+		ALIGN_CENTER, cs->fg, s->default_font);
+}
+
+
 static void draw_checkbox(cairo_t *cr, struct state *s, struct widget *w,
 	struct colorset *cs, int pressed)
 {
@@ -1725,6 +1937,63 @@ static void draw_frame(struct state *s, cairo_t *cr)
 		case WT_CHECKBOX:
 			draw_checkbox(cr, s, w, cs, pressed);
 			break;
+		case WT_RADIOBUTTON:
+			draw_radio(s, cr, w, cs, pressed);
+			break;
+		case WT_LIST:
+			draw_option_list(s, cr, w, cs, 0);
+			break;
+		case WT_MENU:
+			draw_option_list(s, cr, w, cs, 1);
+			break;
+		case WT_POPUPMENU: {
+			const char *label = w->locale_title[0] != '\0' ?
+				w->locale_title : w->title;
+			char text[256];
+			int tw;
+
+			if (w->value > 0) {
+				option_text(w->title, w->value, text,
+					sizeof(text));
+				label = text;
+			}
+			draw_bevel(cr, w->x, w->y, w->w, w->h, pressed,
+				cs->bg, cs->hilite, cs->shadow);
+			tw = (int)(w->h * 0.5);
+			draw_text(cr, w->x + 4, w->y, w->w - tw - 8, w->h,
+				label, ALIGN_LEFT, cs->fg,
+				w->font[0] != '\0' ? w->font :
+				s->default_font);
+			/* down arrow */
+			set_color(cr, cs->fg);
+			cairo_move_to(cr, w->x + w->w - tw - 4,
+				w->y + w->h / 2 - 3);
+			cairo_line_to(cr, w->x + w->w - 6,
+				w->y + w->h / 2 - 3);
+			cairo_line_to(cr, w->x + w->w - tw / 2 - 5,
+				w->y + w->h / 2 + 4);
+			cairo_close_path(cr);
+			cairo_fill(cr);
+			break;
+		}
+		case WT_HSCROLLBAR:
+			draw_scrollbar(s, cr, w, cs, 0);
+			break;
+		case WT_VSCROLLBAR:
+			draw_scrollbar(s, cr, w, cs, 1);
+			break;
+		case WT_MINISCROLL:
+			draw_scrollbar(s, cr, w, cs, 1);
+			break;
+		case WT_HDIPSTICK:
+			draw_dipstick(s, cr, w, cs, 0);
+			break;
+		case WT_VDIPSTICK:
+			draw_dipstick(s, cr, w, cs, 1);
+			break;
+		case WT_SWALLOWEXEC:
+			draw_swallow_placeholder(s, cr, w, cs);
+			break;
 		case WT_RECTANGLE:
 			/* Sunken separator: shadow top line, hilite below. */
 			set_color(cr, cs->shadow);
@@ -1816,12 +2085,62 @@ static void exec_lines_block(struct state *s, char **lines, int nlines,
 
 static void dispatch_signal(struct state *s, struct widget *w, int signal);
 
+static void update_scroll_from_pointer(struct state *s, struct widget *w)
+{
+	int low;
+	int high;
+	int range = scrollbar_range(w, &low, &high);
+	int vertical = w->type == WT_VSCROLLBAR ||
+		w->type == WT_MINISCROLL;
+	double pos = vertical ? (s->pointer_y - w->y) :
+		(s->pointer_x - w->x);
+	double len = vertical ? w->h : w->w;
+	int value;
+
+	if (len < 8) {
+		len = 8;
+	}
+	value = low + (int)(range * pos / len);
+	if (value < low) {
+		value = low;
+	}
+	if (value > high) {
+		value = high;
+	}
+	w->value = value;
+	log_msg("ScrollBar %d value=%d", w->id, w->value);
+	commit_frame(s);
+}
+
 static void handle_widget_click(struct state *s, struct widget *w)
 {
 	if (w->type == WT_CHECKBOX) {
 		w->value = !w->value;
 		log_msg("CheckBox %d value=%d", w->id, w->value);
 		commit_frame(s);
+	} else if (w->type == WT_RADIOBUTTON) {
+		w->value = 1;
+		log_msg("RadioButton %d value=%d", w->id, w->value);
+		commit_frame(s);
+	} else if (w->type == WT_LIST || w->type == WT_MENU) {
+		const char *font = w->font[0] != '\0' ? w->font :
+			s->default_font;
+		int font_h = font_pixel_height(font);
+		int index = (int)((s->pointer_y - w->y - 2) / font_h);
+		int n = count_options(w->title);
+
+		if (index < 0) {
+			index = 0;
+		}
+		if (index >= n) {
+			index = n > 0 ? n - 1 : 0;
+		}
+		w->value = index;
+		log_msg("List %d value=%d", w->id, w->value);
+		commit_frame(s);
+	} else if (w->type == WT_HSCROLLBAR || w->type == WT_VSCROLLBAR ||
+	    w->type == WT_MINISCROLL) {
+		update_scroll_from_pointer(s, w);
 	}
 	dispatch_signal(s, w, -1);
 }
@@ -4154,6 +4473,8 @@ static int parse_script_fvwm(const char *path, const char *name,
 		}
 		w->colorset = (*tabobj)[i].colorset;
 		w->value = (*tabobj)[i].value;
+		w->value_min = (*tabobj)[i].value2;
+		w->value_max = (*tabobj)[i].value3;
 		w->hidden = (*tabobj)[i].flags[0] != 0;
 		w->no_relief_string = (*tabobj)[i].flags[1] != 0;
 		w->no_focus = (*tabobj)[i].flags[2] != 0;
@@ -4342,6 +4663,11 @@ int main(int argc, char **argv)
 		const char *auto_id = getenv("NSCDE_POC_AUTOCLICK_ID");
 
 		s.autowidget_id = auto_id != NULL ? atoi(auto_id) : -1;
+		{
+			const char *auto_exit = getenv("NSCDE_POC_AUTOEXIT_MS");
+
+			s.autoexit_ms = auto_exit != NULL ? atoi(auto_exit) : -1;
+		}
 		if (auto_key != NULL) {
 			snprintf(s.autokey, sizeof(s.autokey), "%s",
 				auto_key);
@@ -4391,6 +4717,15 @@ int main(int argc, char **argv)
 		int timeout = 500;
 		int rc;
 
+		if (s.autoexit_ms > 0) {
+			long elapsed = now_ms() - s.started_ms;
+
+			if (elapsed >= s.autoexit_ms) {
+				log_msg("autoexit after %ld ms", elapsed);
+				s.running = 0;
+				break;
+			}
+		}
 		if (s.autotrigger_ms > 0) {
 			long elapsed = now_ms() - s.started_ms;
 			long remaining = s.autotrigger_ms - elapsed;
