@@ -1,0 +1,46 @@
+#
+# P3-4 real round trip: LaunchScript InputForm (OpMode != stdalone) and
+# receive its OK message via SendToScript (GetScriptFather).
+#
+WindowTitle {IPC Input Parent}
+WindowSize 260 100
+Colorset 22
+
+Init
+Begin
+   Set $f = (LaunchScript {InputForm Task Hello Title child})
+   If $f <> {} Then
+      ChangeTitle 2 {INPUT-LAUNCH-OK}
+   Else
+      ChangeTitle 2 {INPUT-LAUNCH-FAIL}
+   Set $msg = (ReceivFromScript $f)
+   If $msg == {Hello} Then
+      ChangeTitle 3 {INPUT-IPC-OK}
+   Else
+      ChangeTitle 3 {INPUT-IPC-FAIL}
+End
+
+Widget 1
+   Property
+   Position 0 0
+   Size 260 100
+   Type Rectangle
+End
+
+Widget 2
+   Property
+   Position 10 15
+   Size 240 20
+   Type ItemDraw
+   Flags NoReliefString Left
+   Title {}
+End
+
+Widget 3
+   Property
+   Position 10 50
+   Size 240 20
+   Type ItemDraw
+   Flags NoReliefString Left
+   Title {}
+End

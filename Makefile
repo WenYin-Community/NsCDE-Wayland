@@ -106,3 +106,4 @@ test-compat: compat
 	compat/test/p3-1-panel.sh
 	compat/test/p3-2-applets.sh
 	compat/test/p3-3-loopwhile.sh
+	compat/test/p3-4-ipc.sh

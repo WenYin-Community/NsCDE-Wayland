@@ -39,6 +39,8 @@ struct module {
 	int from_fvwm;  /* compatd reads here (module writes) */
 	char *alias;
 	unsigned long mask;
+	unsigned long script_id; /* numeric id used by LaunchScript/SendToScript */
+	unsigned long father_id;
 };
 
 struct timer {
@@ -56,6 +58,7 @@ static char *module_args[16];
 static int nmodule_args;
 static struct timer timers[MAX_TIMERS];
 static int running = 1;
+static unsigned long next_script_id = 1;
 
 static long now_ms(void)
 {
@@ -111,8 +114,9 @@ static void broadcast_named(uint32_t type, const char *text)
 
 /* --- module management ------------------------------------------------ */
 
-static void spawn_module(const char *script, const char *alias,
-	char **extra_args, int n_extra)
+static int spawn_module(const char *script, const char *alias,
+	char **extra_args, int n_extra, unsigned long father_id,
+	unsigned long *out_id)
 {
 	int to_fvwm[2];
 	int from_fvwm[2];
@@ -126,11 +130,11 @@ static void spawn_module(const char *script, const char *alias,
 
 	if (nmodules >= MAX_MODULES) {
 		log_msg("too many modules");
-		return;
+		return -1;
 	}
 	if (pipe(to_fvwm) < 0 || pipe(from_fvwm) < 0) {
 		log_msg("pipe() failed: %s", strerror(errno));
-		return;
+		return -1;
 	}
 	pid = fork();
 	if (pid < 0) {
@@ -139,7 +143,7 @@ static void spawn_module(const char *script, const char *alias,
 		close(to_fvwm[1]);
 		close(from_fvwm[0]);
 		close(from_fvwm[1]);
-		return;
+		return -1;
 	}
 	if (pid == 0) {
 		/* child: to_fvwm[1] = write end, from_fvwm[0] = read end */
@@ -159,6 +163,17 @@ static void spawn_module(const char *script, const char *alias,
 			argv[argc++] = extra_args[i];
 		}
 		argv[argc] = NULL;
+		{
+			char idbuf[32];
+			char fatherbuf[32];
+
+			snprintf(idbuf, sizeof(idbuf), "%lu",
+				next_script_id);
+			snprintf(fatherbuf, sizeof(fatherbuf), "%lu",
+				father_id);
+			setenv("FVWM_SCRIPT_ID", idbuf, 1);
+			setenv("FVWM_SCRIPT_FATHER", fatherbuf, 1);
+		}
 		execv(module_path, argv);
 		fprintf(stderr, "compatd: cannot exec %s: %s\n", module_path,
 			strerror(errno));
@@ -177,15 +192,34 @@ static void spawn_module(const char *script, const char *alias,
 		modules[nmodules].alias = strdup(alias_name);
 	}
 	modules[nmodules].mask = 0;
+	modules[nmodules].script_id = next_script_id++;
+	modules[nmodules].father_id = father_id;
+	if (out_id != NULL) {
+		*out_id = modules[nmodules].script_id;
+	}
 	nmodules++;
 	{
 		const char *slash = alias != NULL ? strrchr(alias, '/') : NULL;
 		const char *alias_name = slash != NULL ? slash + 1 :
 			(alias != NULL ? alias : "module");
 
-		log_msg("spawned module '%s' (pid %d, script %s, args=%d)",
-			alias_name, (int)pid, script, n_extra);
+		log_msg("spawned module '%s' (pid %d, script %s, args=%d, "
+			"id=%lu, father=%lu)", alias_name, (int)pid, script,
+			n_extra, modules[nmodules - 1].script_id, father_id);
 	}
+	return 0;
+}
+
+static struct module *find_module_by_id(unsigned long id)
+{
+	int i;
+
+	for (i = 0; i < nmodules; i++) {
+		if (modules[i].script_id == id) {
+			return &modules[i];
+		}
+	}
+	return NULL;
 }
 
 static void remove_module(int index)
@@ -498,7 +532,7 @@ static void handle_module_command(const char *name, char *args)
 				*end = '\0';
 			}
 			snprintf(alias, sizeof(alias), "%s", script);
-			spawn_module(script, alias, NULL, 0);
+			spawn_module(script, alias, NULL, 0, 0, NULL);
 		} else {
 			log_msg("Module: '%s' is not available in the PoC", token);
 		}
@@ -696,6 +730,102 @@ static void handle_module_text(int index, const char *text)
 	if (strcmp(text, "NOP UNLOCK") == 0) {
 		return;
 	}
+	/* Script-to-script IPC (Phase 3): LaunchScript returns a numeric id
+	 * matching fvwm3's TabScriptId index (root=1, children 2..). */
+	if (strncmp(text, "LaunchScript ", 13) == 0) {
+		char work[2048];
+		char script[2048];
+		char *args[16];
+		int nargs = 0;
+		char *save = NULL;
+		char *token;
+		char *arg_text;
+		char reply[128];
+		unsigned long new_id = 0;
+
+		snprintf(work, sizeof(work), "%s", text + 13);
+		arg_text = work;
+		while (isspace((unsigned char)*arg_text)) {
+			arg_text++;
+		}
+		snprintf(script, sizeof(script), "%s", arg_text);
+		{
+			char *sp = script;
+
+			while (*sp != '\0' &&
+			    !isspace((unsigned char)*sp)) {
+				sp++;
+			}
+			if (*sp != '\0') {
+				*sp++ = '\0';
+			}
+			arg_text = sp;
+		}
+		for (token = strtok_r(arg_text, " \t", &save);
+		    token != NULL && nargs < 16;
+		    token = strtok_r(NULL, " \t", &save)) {
+			args[nargs++] = token;
+		}
+		if (spawn_module(script, script, args, nargs,
+		    modules[index].script_id, &new_id) == 0) {
+			snprintf(reply, sizeof(reply), "LAUNCHED %lu",
+				new_id);
+			log_msg("LaunchScript '%s' -> id %lu (father %lu)",
+				script, new_id, modules[index].script_id);
+		} else {
+			snprintf(reply, sizeof(reply), "LAUNCHED 0");
+			log_msg("LaunchScript '%s' failed", script);
+		}
+		send_named(modules[index].from_fvwm, COMPAT_M_STRING, reply);
+		return;
+	}
+	if (strncmp(text, "ScriptMessage ", 14) == 0) {
+		char work[4096];
+		char *p = work;
+		char *msg;
+		unsigned long target;
+		char *end = NULL;
+		struct module *m;
+
+		snprintf(work, sizeof(work), "%s", text + 14);
+		while (isspace((unsigned char)*p)) {
+			p++;
+		}
+		target = strtoul(p, &end, 10);
+		if (end == NULL || end == p) {
+			log_msg("ScriptMessage: bad target in '%.60s'", p);
+			return;
+		}
+		msg = end;
+		while (isspace((unsigned char)*msg)) {
+			msg++;
+		}
+		if (target == 0) {
+			target = modules[index].father_id;
+		}
+		m = find_module_by_id(target);
+		if (m == NULL) {
+			log_msg("ScriptMessage: no script id %lu (from %lu)",
+				target, modules[index].script_id);
+			return;
+		}
+		{
+			char *out;
+			size_t len = strlen(msg) + 64;
+
+			out = malloc(len);
+			if (out == NULL) {
+				return;
+			}
+			snprintf(out, len, "ScriptMessage %lu %s",
+				modules[index].script_id, msg);
+			send_named(m->from_fvwm, COMPAT_M_STRING, out);
+			log_msg("ScriptMessage %lu -> %lu: %.60s",
+				modules[index].script_id, target, msg);
+			free(out);
+		}
+		return;
+	}
 	/* LaunchScript sends "<module-binary> <script> <atom> <args>". */
 	if (strncmp(text, module_basename, strlen(module_basename)) == 0) {
 		const char *script = text + strlen(module_basename);
@@ -713,7 +843,7 @@ static void handle_module_text(int index, const char *text)
 		}
 		*p = '\0';
 		snprintf(alias, sizeof(alias), "%s", sname);
-		spawn_module(sname, alias, NULL, 0);
+		spawn_module(sname, alias, NULL, 0, modules[index].script_id, NULL);
 		return;
 	}
 	execute_command(text);
@@ -812,7 +942,7 @@ int main(int argc, char **argv)
 	sa.sa_handler = SIG_IGN;
 	sigaction(SIGPIPE, &sa, NULL);
 
-	spawn_module(script, script, module_args, nmodule_args);
+	spawn_module(script, script, module_args, nmodule_args, 0, NULL);
 
 	while (running) {
 		struct pollfd fds[MAX_MODULES];

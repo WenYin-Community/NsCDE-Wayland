@@ -1,0 +1,19 @@
+#
+# P3-4 synthetic IPC child: report "ready" to the launching father.
+#
+WindowTitle {IPC Child}
+WindowSize 120 40
+Colorset 22
+
+Init
+Begin
+   Set $f = (GetScriptFather)
+   SendToScript $f {ready}
+End
+
+Widget 1
+   Property
+   Position 0 0
+   Size 120 40
+   Type Rectangle
+End

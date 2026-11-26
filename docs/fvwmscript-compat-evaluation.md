@@ -715,3 +715,19 @@ labwc 源码并做 Phase 0 复测，**根因已定位：旧 `rc.xml.in` 把 `<de
   路径均通过。同时补 `Gettext` 函数回退（无 catalog 时返回源串，
   与 shim 一致）——WSM Init 的 While 循环真正执行后暴露该缺口。
   `make test-compat` 扩至 **22 项全绿**。
+- ✅ **P3-4（2026-11-26）**：**脚本间 IPC 最小闭环**。按 fvwm3 语义
+  `LaunchScript` 返回**数字索引**（根 1、子 2..），`GetScriptFather`
+  返回 `"0"`，compatd 在路由时把 target 0 解析为发送者的父 id。实现：
+  **(1) compatd** 为模块登记 `script_id/father_id`，fork 时注入
+  `FVWM_SCRIPT_ID`/`FVWM_SCRIPT_FATHER`；新增 `LaunchScript` 文本命令
+  （孵化后回 `M_STRING "LAUNCHED <id>"`）与 `ScriptMessage <target> <msg>`
+  路由（目标模块不存在时记录日志）；保留旧 `<module> <script> <atom>
+  <args>` 兼容分支。**(2) fvwmscript-wl** 新增
+  `LaunchScript`/`GetScriptFather`/`ReceivFromScript` 求值（同步读
+  compatd 响应，Launch 5s、Receiv 4s 上限）与 `SendToScript` 语句
+  （多参数按 fvwm3 **无分隔拼接**）。验收
+  `compat/test/p3-4-ipc.sh`：合成父→子 `LaunchScript` 得 id 2、子向
+  father 发 `ready`、父 `ReceivFromScript` 收到（`IPC-OK`）；
+  **真实 InputForm**（OpMode≠stdalone）经 headless 自动点击 Widget 4
+  走 `SendToScript (GetScriptFather) (GetTitle 2)`，父收到 "Hello"
+  （`INPUT-IPC-OK`）。`make test-compat` 扩至 **23 项全绿**。

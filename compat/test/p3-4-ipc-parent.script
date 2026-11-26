@@ -1,0 +1,45 @@
+#
+# P3-4 synthetic IPC parent: LaunchScript child, then wait for "ready".
+#
+WindowTitle {IPC Parent}
+WindowSize 240 100
+Colorset 22
+
+Init
+Begin
+   Set $child = (LaunchScript {@CHILD@})
+   If $child <> {} Then
+      ChangeTitle 2 {LAUNCH-OK}
+   Else
+      ChangeTitle 2 {LAUNCH-FAIL}
+   Set $msg = (ReceivFromScript $child)
+   If $msg == {ready} Then
+      ChangeTitle 3 {IPC-OK}
+   Else
+      ChangeTitle 3 {IPC-FAIL}
+End
+
+Widget 1
+   Property
+   Position 0 0
+   Size 240 100
+   Type Rectangle
+End
+
+Widget 2
+   Property
+   Position 10 15
+   Size 220 20
+   Type ItemDraw
+   Flags NoReliefString Left
+   Title {}
+End
+
+Widget 3
+   Property
+   Position 10 50
+   Size 220 20
+   Type ItemDraw
+   Flags NoReliefString Left
+   Title {}
+End

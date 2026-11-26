@@ -2604,6 +2604,96 @@ static char *eval_expr(struct state *s, const char *expr);
 static int eval_int(struct state *s, const char *expr);
 static char *eval_function(struct state *s, const char *inner);
 
+static int script_wait_packet(struct state *s, struct compat_packet *pkt,
+	int timeout_ms)
+{
+	struct pollfd pfd;
+	int rc;
+
+	if (s->from_fvwm < 0) {
+		return -1;
+	}
+	pfd.fd = s->from_fvwm;
+	pfd.events = POLLIN;
+	rc = poll(&pfd, 1, timeout_ms);
+	if (rc <= 0) {
+		return -1;
+	}
+	return compat_read_packet(s->from_fvwm, pkt);
+}
+
+static char *script_launch(struct state *s, const char *args)
+{
+	char command[2048];
+	int waited = 0;
+
+	if (s->to_fvwm < 0) {
+		return strdup("");
+	}
+	snprintf(command, sizeof(command), "LaunchScript %s", args);
+	if (compat_send_text(s->to_fvwm, command, s->window_context) < 0) {
+		log_msg("LaunchScript: cannot write to compatd");
+		return strdup("");
+	}
+	while (waited < 5000) {
+		struct compat_packet pkt;
+
+		if (script_wait_packet(s, &pkt, 500) != 0) {
+			waited += 500;
+			continue;
+		}
+		if (pkt.type == COMPAT_M_STRING && pkt.size > 3) {
+			const char *text = (const char *)&pkt.body[3];
+
+			if (strncmp(text, "LAUNCHED", 8) == 0) {
+				const char *id = text + 8;
+
+				while (isspace((unsigned char)*id)) {
+					id++;
+				}
+				log_msg("LaunchScript -> id '%s'", id);
+				return strdup(id);
+			}
+		}
+	}
+	log_msg("LaunchScript: no response from compatd");
+	return strdup("");
+}
+
+static char *script_receive(struct state *s, const char *sender,
+	int timeout_ms)
+{
+	int waited = 0;
+
+	if (s->from_fvwm < 0) {
+		return strdup("");
+	}
+	while (waited < timeout_ms) {
+		struct compat_packet pkt;
+
+		if (script_wait_packet(s, &pkt, 200) != 0) {
+			waited += 200;
+			continue;
+		}
+		if (pkt.type == COMPAT_M_STRING && pkt.size > 3) {
+			const char *text = (const char *)&pkt.body[3];
+			unsigned long from = 0;
+			int consumed = 0;
+
+			if (sscanf(text, "ScriptMessage %lu %n", &from,
+			    &consumed) == 1) {
+				if (sender == NULL || *sender == '\0' ||
+				    strtoul(sender, NULL, 10) == from) {
+					log_msg("ReceivFromScript %lu: %.80s",
+						from, text + consumed);
+					return strdup(text + consumed);
+				}
+			}
+		}
+	}
+	return strdup("");
+}
+
 static char *eval_function(struct state *s, const char *inner)
 {
 	char name[64];
@@ -2621,7 +2711,21 @@ static char *eval_function(struct state *s, const char *inner)
 	name[n] = '\0';
 	nargs = split_args(p, args, 8);
 
-	if (strcasecmp(name, "GetScriptArgument") == 0 && nargs >= 1) {
+	if (strcasecmp(name, "LaunchScript") == 0 && nargs >= 1) {
+		char *args_text = eval_expr(s, args[0]);
+
+		result = script_launch(s, args_text);
+		free(args_text);
+	} else if (strcasecmp(name, "GetScriptFather") == 0) {
+		const char *father = getenv("FVWM_SCRIPT_FATHER");
+
+		result = strdup(father != NULL ? father : "0");
+	} else if (strcasecmp(name, "ReceivFromScript") == 0 && nargs >= 1) {
+		char *sender = eval_expr(s, args[0]);
+
+		result = script_receive(s, sender, 4000);
+		free(sender);
+	} else if (strcasecmp(name, "GetScriptArgument") == 0 && nargs >= 1) {
 		char *idx_s = eval_expr(s, args[0]);
 		int idx = atoi(idx_s);
 
@@ -2997,6 +3101,45 @@ static void exec_script_statement(struct state *s, const char *line)
 	int nargs;
 	int i;
 
+	if (strncasecmp(p, "SendToScript", 12) == 0 &&
+	    isspace((unsigned char)p[12])) {
+		char *args[8];
+		int nargs = split_args(trim((char *)p + 12), args, 8);
+		char *target = nargs >= 1 ? eval_expr(s, args[0]) : NULL;
+		char msg[1024] = "";
+		size_t used = 0;
+		int k;
+
+		for (k = 1; k < nargs; k++) {
+			char *piece = eval_expr(s, args[k]);
+			size_t len = strlen(piece);
+
+			if (used + len + 1 < sizeof(msg)) {
+				memcpy(msg + used, piece, len);
+				used += len;
+				msg[used] = '\0';
+			}
+			free(piece);
+		}
+		if (target != NULL && target[0] != '\0' &&
+		    s->to_fvwm >= 0) {
+			char command[2048];
+
+			snprintf(command, sizeof(command),
+				"ScriptMessage %s %s", target, msg);
+			if (compat_send_text(s->to_fvwm, command,
+			    s->window_context) < 0) {
+				log_msg("SendToScript: cannot write to compatd");
+			} else {
+				log_msg("SendToScript %s: %.80s", target, msg);
+			}
+		}
+		free(target);
+		for (k = 0; k < nargs; k++) {
+			free(args[k]);
+		}
+		return;
+	}
 	if (strncasecmp(p, "Do", 2) == 0 &&
 	    (isspace((unsigned char)p[2]) || p[2] == '{')) {
 		char *command = eval_expr(s, trim((char *)p + 2));
