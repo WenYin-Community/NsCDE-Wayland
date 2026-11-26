@@ -109,6 +109,9 @@ build/install/uninstall 三个目标。
   （三路源码调研事实、labwc 改动分档与 fork 判据、compatd/libfvwmscript
   架构、命令映射表、Phase 0-5 实施计划），含两轮 grilling 审核决议
   Q1-Q11（§13）与 **Phase 0 执行结果（§14）**。实施前必读。
+- **`docs/phase1-actionform-gap-analysis.md`：Phase 1 第 1 步产出**——
+  真实 ActionForm 脚本的兼容差距（解析/变量/控件/事件矩阵、fvwm3 语义
+  确认、P1-1..P1-10 实现清单与验收 gate）。开始 Phase 1 编码前必读。
 - 根 `README.md` 与根 `Makefile`：当前仓库事实。
 - `wayland/README.md`：旧 Python 方案验收清单，仅历史参考。
 - `docs/wayland-port-plan.md`：已不存在（用户在会话中删除）；其 R6-R8

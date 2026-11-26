@@ -540,7 +540,14 @@ labwc 源码并做 Phase 0 复测，**根因已定位：旧 `rc.xml.in` 把 `<de
 4. `Main.fvwmconf` 依赖 `NSCDE_LIBDIR`/`NSCDE_DATADIR`/`NSCDE_ROOT` 等环境变量，
    compatd 必须在解析前注入（vendor 路径），否则 `$[FVWM_SCRIPTDIR]` 展开为空。
 
-### 14.4 Phase 1 待办（按 §10）
+### 14.4 Phase 1 进展
 
-vendor 规范化收尾（数据安装规则）、compatd 完整命令子集与 fvwmconf 解析器加固、
-真实脚本（ActionForm/InputForm/ExecDialog）跑通、尽早引入 `script.y` 移植评估。
+- ✅ **第 1 步（2026-11-26）**：compatd 加载真实脚本
+  `vendor/nscde/lib/scripts/ActionForm`，完成解析/控件差距定位——
+  见 `docs/phase1-actionform-gap-analysis.md`（结构清单、差距矩阵、
+  fvwm3 语义确认、P1-1..P1-10 实现清单与验收 gate）。实测期间修复模块
+  主循环缺 `wl_display_flush` 导致窗口不显示的问题（截图取证：4 色均来自
+  Colorset 22，但 6 控件全按按钮绘制、Init 未执行）。
+- 待办：P1-1 块解析器 → P1-2 变量/求值 → P1-3 内建函数 → P1-4 命令集 →
+  P1-5 控件（ItemDraw/Rectangle）→ P1-9 事件模型 → P1-10 `--args`；
+  vendor 安装规则收尾；随后 InputForm/ExecDialog。

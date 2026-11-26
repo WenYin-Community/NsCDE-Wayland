@@ -1,0 +1,173 @@
+# Phase 1 第 1 步：ActionForm 真实脚本兼容差距分析
+
+- **日期**：2026-11-26
+- **状态**：完成（解析/控件差距已定位并实测取证）
+- **目标脚本**：`vendor/nscde/lib/scripts/ActionForm`（GPLv3，NsCDE 原样）
+- **被测前端**：`compat/libfvwmscript/fvwmscript-wl`（Phase 0 语言子集 PoC）
+- **宿主**：`compat/compatd` + headless labwc 0.20.2（`WLR_BACKENDS=headless`）
+
+---
+
+## 1. 实测结果
+
+启动方式：
+
+```sh
+compatd --vendor vendor \
+        --module compat/build/libfvwmscript/fvwmscript-wl \
+        --script vendor/nscde/lib/scripts/ActionForm
+```
+
+模块日志：
+
+```
+fvwmscript-wl: script 'Question': 400x134, 6 button(s), 1 command(s)
+compatd: SET_MASK ×2 / requests config ('*FvwmScript') / finished startup
+```
+
+截图（grim，窗口存活期）：
+
+```
+size 1280x720, unique colors: 4
+黑底 + (73,146,167) / (173,206,215) / (36,73,83)
+```
+
+**解读**：
+
+1. **加载不崩溃、握手与窗口创建成功**：脚本被当作文本读入，WindowTitle/WindowSize/Colorset
+   生效（400×134，配色来自 Colorset 22，颜色值与 `Colorset.fvwmconf` 一致）。
+2. **解析严重失真**：6 个控件全部被当作 PushButton 绘制（`6 button(s)`）；
+   `Init` 块、`If/Then/Else`、`LocaleTitle`、`Icon`、`Flags`、`Case` 标号全部被忽略。
+3. **事件模型错误**：只有 1 条命令被收集（脚本实际有 `Do $Action1`、`Do $Action2`
+   两条、且按控件与信号号分发）；`1 command(s)` 是「全局扫描第一个 SingleClic 之后的
+   首个 Do」的结果，属于错误语义。
+4. **呈现偏差**：无文本（Title 为空且 LocaleTitle 未解析）、无图标（`NsCDE/Question.xpm`
+   未加载）、无分隔线（Rectangle 未实现）、布局未按 Init 调整（ChangePosition/HideWidget
+   未执行）。
+
+结论：**PoC 只能证明协议/窗口/配色链路可达，离真实脚本渲染还差一个完整的
+「块结构解析 + 变量求值 + 控件集」层**。这正是 Phase 1 的主体工作。
+
+---
+
+## 2. ActionForm 用到的语言/控件面（按行号）
+
+### 2.1 头部（7-10 行）
+
+| 语法 | 行 | PoC 支持 |
+|---|---|---|
+| `UseGettext {catalog;domain}` | 7 | ❌ 未解析 |
+| `WindowTitle {Question}` | 8 | ✅ |
+| `WindowSize 400 134` | 9 | ✅ |
+| `Colorset 22` | 10 | ✅（窗口级） |
+
+### 2.2 Init 块（12-75 行）
+
+| 语法 | 出现 | PoC 支持 |
+|---|---|---|
+| `Init` / `Begin` / `End` 块 | 12-75 | ❌ 无块结构 |
+| `Set $var = (func ...)` / `Set $var = {串}` | 14-19、32-33、66 | ❌ 无变量/赋值 |
+| `(GetScriptArgument N)` | 14-19 | ❌ 无内建函数 |
+| `If ... Then` / `Else` / `Begin ... End` | 21-46、37-45、48-64 | ❌ 无条件求值 |
+| `(GetOutput {cmd} line col)` | 34-35、66 | ❌ 无 popen 函数 |
+| `ChangeWindowTitle` / `ChangeLocaleTitle` | 23、28、50、59 | ❌ |
+| `ChangeTitle` | 36、44、54、63 | ❌ |
+| `ChangeFont` | 67-70 | ❌ |
+| `ChangePosition` / `HideWidget` | 39-40 | ❌ |
+| `WarpPointer 2` | 72 | ❌（Wayland 无全局 warp，需降级） |
+| `Key Escape A 5 1 {Quit}` | 73-74 | ❌ 无按键绑定 |
+
+### 2.3 控件块（77-182 行）
+
+| 控件 | 类型 | 关键属性 | PoC 支持 |
+|---|---|---|---|
+| Widget 1-2 | `ItemDraw` | `Size 380 20`、`Flags NoReliefString NoFocus Left`、`Font "xft:::pixelsize=15"` | ❌ 类型未识别（被当按钮）；无文本控件、无 Flags/Font |
+| Widget 3 | `ItemDraw` | `Icon NsCDE/Question.xpm` | ❌ 无图标加载（XPM） |
+| Widget 4-5 | `PushButton` | `Size 96 0`（h=0）、`LocaleTitle`、`Flags NoReliefString Center` | ⚠️ 类型识别但 LocaleTitle/Flags 忽略；h=0 语义未处理 |
+| Widget 6 | `Rectangle` | `Size 392 0` | ❌ 未实现 |
+
+属性解析现状：`Widget` / `Position` / `Size` / `Title` 识别；`Property` 行被忽略；
+`Type`、`Flags`、`LocaleTitle`、`Icon`、`Font` 全部未进入数据结构。
+
+### 2.4 事件块
+
+| 语法 | 行 | PoC 支持 |
+|---|---|---|
+| `Main` / `Case message of` | 85-86 等 | ❌ 未按块解析 |
+| 标签 `SingleClic :` / `1 :` | 87、137 等 | ❌ 不区分标签 |
+| `SendSignal 4 1` | 134、154 | ❌ 无消息模型 |
+| `Quit` | 135、155、162 | ❌ 未实现（窗口只能关闭表面） |
+| `Do $Action1` / `Do $Action2` | 139、166 | ❌ 变量未展开；Do 归属错误 |
+| `If $Action2 == {Nop} Then ... Else` | 160-167 | ❌ 无条件求值 |
+
+---
+
+## 3. 差距矩阵（分类）
+
+| 类别 | PoC 现状 | ActionForm 所需 | 缺失级别 |
+|---|---|---|---|
+| 词法/语法 | 逐行关键字匹配；无块栈 | `Begin/End` 嵌套、`Init`、`Widget`、`Case message of`、标签、`If/Then/Else` | 🔴 高 |
+| 变量与求值 | 无 | `$var` 定义/引用、`{}`/`""` 字面量、`(函数 ...)` 求值、`== <> <= >= < >` 比较 | 🔴 高 |
+| 内建函数 | 无 | `GetScriptArgument`、`GetOutput`（`popen` 按行/字取） | 🔴 高 |
+| 控件类型 | 全部当 PushButton | `ItemDraw`（文本/图标）、`Rectangle`、`PushButton` 真实语义 | 🔴 高 |
+| 控件属性 | Position/Size/Title | `Type`、`Flags`（NoReliefString/NoFocus/Left/Center）、`LocaleTitle`、`Icon`、`Font` | 🟡 中 |
+| 尺寸语义 | 直接使用声明值 | `w==0→1`、`h==0→1` 后按控件自动增高：PushButton `font+12`、ItemDraw `minHeight=font+2`、带图标 `icon_h(+10)`（`Widgets/PushButton.c:84-94`、`Widgets/ItemDraw.c:77-90`） | 🟡 中 |
+| 字体 | 硬编码 `sans 11` | Xft 串（`xft:::pixelsize=15`、`xft:DejaVu Sans:Medium:Book:size=11`）→ Pango 描述 | 🟡 中 |
+| 图标 | 无 | XPM 经 gdk-pixbuf 加载 + `ImagePath` 搜索（nscde/data/icons） | 🟡 中 |
+| 事件模型 | 全局扫描第一个 SingleClic | 每控件独立 `Case`；`SingleClic` 与数字信号号分发；`SendSignal` 投递 | 🔴 高 |
+| 命令集 | 仅 `Exec` 等宿主命令 | `ChangeTitle`/`ChangeLocaleTitle`/`ChangeWindowTitle`/`ChangeFont`/`ChangePosition`/`HideWidget`/`ShowWidget`/`SendSignal`/`Quit`/`WarpPointer`/`Key` | 🔴 高 |
+| 国际化 | 无 | `UseGettext` + `LocaleTitle` 走 catalog（po/ 已 vendor） | 🟢 低（可后置） |
+| 参数传递 | 只传脚本名 | compatd 需支持 `--args`（user argv → `TabArg`，`GetScriptArgument N` 取用） | 🟡 中 |
+
+## 4. 来自 fvwm3 源码的语义确认
+
+- `GetScriptArgument N`：读取 `x11base->TabArg[val1]`（`Instructions.c:656-682`）；
+  TabArg 在 `main()` 中由模块 user argv 组装（argv[6..]，首元素为模块名）。
+- `Size` 高度 0：`FvwmScript.c:617-620` 先把 0 置 1，随后各控件 `Init*` 阶段
+  按字体/图标自动增高（PushButton `font->height+12`，带图标再比较 `icon_h+10`；
+  ItemDraw `font->height+2` / `icon_h`）。
+- `LocaleTitle`：走 gettext（`UseGettext` 指定 catalog）；
+  `ChangeLocaleTitle` 是运行时版本。
+- `Flags` 语义：`NoReliefString`（不绘制浮雕文字的按钮外观）、`NoFocus`、
+  `Left/Center/Right` 对齐。
+
+---
+
+## 5. Phase 1 第一批实现清单（按依赖顺序）
+
+| # | 工作项 | 验收点 |
+|---|---|---|
+| P1-1 | 词法/块解析器：`Begin/End` 栈、`Init`、`Widget N`+`Property`、`Case message of`、标签 | 能把 ActionForm 解析成 6 控件 + 2 命令 + Init 语句树，日志数量与脚本一致 |
+| P1-2 | 表达式/变量求值：`$var`、`{}`/`""`、`(func ...)`、比较运算符 | `Set`/`If` 可执行；`GetScriptArgument` 返回真实参数 |
+| P1-3 | 内建函数：`GetScriptArgument`、`GetOutput`（popen，line/col 语义） | `$DefFont` 等由 `getfont` 输出填充 |
+| P1-4 | 命令集：`ChangeTitle`/`ChangeLocaleTitle`/`ChangeWindowTitle`/`ChangeFont`/`ChangePosition`/`Hide/ShowWidget`/`SendSignal`/`Quit` | Init 后控件标题/位置/可见性正确 |
+| P1-5 | 控件：`ItemDraw`（文本/图标、对齐）、`Rectangle`；PushButton 补 `LocaleTitle`/`Flags` | 截图出现图标 + 两行文本 + 分隔线 + OK/Cancel |
+| P1-6 | 尺寸语义：h=0 自动增高（字体/图标规则） | Widget 4/5 高度与 X11 视觉一致 |
+| P1-7 | 字体：Xft 串 → Pango 描述转换 | `xft:::pixelsize=15` 正常渲染 |
+| P1-8 | 图标：XPM via gdk-pixbuf + ImagePath 搜索 | Question.xpm 显示 |
+| P1-9 | 事件模型：每控件 Case 分发 + `SendSignal` + `Key` | 点 OK 执行 Action1、Cancel 走 `Nop` 分支并 Quit |
+| P1-10 | compatd `--args` 与 `GetScriptArgument` 贯通 | 带 6 个参数启动 ActionForm 得到正确标题/动作 |
+
+## 6. Phase 1 验收 gate（ActionForm）
+
+```sh
+compatd --vendor vendor --module .../fvwmscript-wl \
+        --script vendor/nscde/lib/scripts/ActionForm \
+        --args '{"Task":"Test question","Ok":"OK","Cancel":"Cancel","Title":"Demo","Nop":"Nop","Nop2":"Nop"}'
+```
+
+期望：
+
+1. 窗口渲染 `Question` 图标、两行 44 列折行文本、OK/Cancel 按钮、分隔线；
+2. 点击 OK → `Do $Action1`（示例参数 `Nop`）被执行；
+3. 点击 Cancel → `If $Action2 == {Nop}` 分支 → `Quit` 退出；
+4. 无解析告警（未知语法计数为 0）。
+
+## 7. 对后续脚本的预览（InputForm / ExecDialog）
+
+- InputForm：额外需要 `Input` 控件（TextField）、`GetValue`、`(GetOutput ...)`
+  已有路径、`SendToScript` 父子交互（Phase 3）。
+- ExecDialog：额外需要 `Exec` 指令的完整语义、`(GetOutput ...)`、
+  `Quit` 与焦点行为。
+
+这两项在 P1-1..P1-10 完成后即可按同样方法逐项对齐。

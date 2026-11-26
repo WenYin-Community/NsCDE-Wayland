@@ -929,6 +929,10 @@ int main(int argc, char **argv)
 			}
 		}
 
+		if (wl_display_flush(s.display) < 0 && errno != EAGAIN) {
+			log_msg("display flush failed");
+			break;
+		}
 		rc = poll(fds, 2, timeout);
 		if (rc < 0) {
 			if (errno == EINTR) {
