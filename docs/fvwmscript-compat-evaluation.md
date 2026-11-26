@@ -612,4 +612,9 @@ labwc 源码并做 Phase 0 复测，**根因已定位：旧 `rc.xml.in` 把 `<de
   命令 `$[...]` 展开、ChangeMinValue、GetTitle locale 语义、Key 多 token、
   f_DisplayURL 降级）。实测：窗口骨架/字体/workaround 链路正常；
   CheckBox 不可见、`$pos` 为空（Add 缺失）、unknown_lines=2（Value 属性）。
-  **Phase 1 剩余：P1-14 SendToScript、P1-15..P1-18（ExecDialog gate）**。
+- ✅ **P1-15（2026-11-26）**：CheckBox 控件（浮雕方框/白色 ×/点击切换/
+  Value 属性）与 GetTitle locale-effective 语义；ExecDialog 两个复选框
+  可见并可切换（unknown_lines=0、locale 前导空格保留）、合成用例像素
+  校验（checked × 93px / unchecked 0px）、双向切换日志；新增
+  `p1-15-checkbox.sh`，十一项全绿。ExecDialog 剩余：P1-16（Add/单行 If）、
+  P1-17（`$[...]`/ChangeMinValue/Key 多 token）、P1-18（降级 + gate）。

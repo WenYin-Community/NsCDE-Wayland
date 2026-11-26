@@ -155,3 +155,36 @@ compatd --script vendor/nscde/lib/scripts/ExecDialog
 
 达成后 Phase 1 的三个 gate 脚本（ActionForm/InputForm/ExecDialog）全部运行，
 即可进入 Phase 2（正式接入 bison/flex 解析器与全控件移植）。
+
+## 7. P1-15 实施结果（2026-11-26，已完成 ✅）
+
+**实现**：
+
+- **CheckBox 控件**：渲染（`h = font_h + 5`、`w = text_w × 1.5` 的方形
+  浮雕勾选框 + 左侧标签；选中时绘制 2px × 叉）、点击切换 `value` 并
+  发送 `SingleClic`（fvwm3 `EvtMouseCheckBox` 语义，指针与测试钩子共用
+  `handle_widget_click`）；
+- **`Value` 属性解析**（`init VALUE NUMBER`）；
+- **GetTitle locale-effective 语义**：LocaleTitle 在解析期覆盖 title，
+  `GetTitle` 返回 locale 文本（ExecDialog 的
+  `ChangeLocaleTitle 2 (GetTitle 2)` 不再清空标签；前导空格保留）；
+- dump 追加 `locale=` 便于验收。
+
+**实测证据**（ExecDialog / 合成用例）：
+
+```
+ExecDialog: unknown_lines=0
+after-init widget 2 ... size=199x28 ... value=0 locale=' Execute in terminal'
+after-init widget 3 ... size=232x28 ... value=0 locale=' Leave this dialog open'
+截图：两个复选框 + 标签可见（浮雕像素校验通过）
+合成：widget 1 value=0 / widget 2 value=1；选中框白色 × 93px、未选中 0px
+点击切换：CheckBox 1 value=1（0→1）、CheckBox 2 value=0（1→0）
+```
+
+- 十一项验收全绿（新增 `p1-15-checkbox.sh`）：`phase 0`、`p1-1`、`p1-2`、
+  `p1-6`、`p1-8`、`p1-9`、`p1-10`、`p1-11`、`p1-12/p1-13`、`p1-15`、
+  `inputform-gate`。
+
+**剩余（ExecDialog 路径）**：ED-3/ED-4（Add 等算术函数、单行 If）、
+ED-5/ED-6/ED-8（`$[...]` 展开、ChangeMin/MaxValue、Key 多 token）、
+ED-9/ED-10（用户函数降级、Exec 语义）→ P1-16..P1-18 与 ExecDialog gate。

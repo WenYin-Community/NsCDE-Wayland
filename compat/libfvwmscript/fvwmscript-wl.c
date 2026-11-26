@@ -628,6 +628,13 @@ static void parse_script(const char *path, struct script *sc)
 			} else if (strncasecmp(p, "Font", 4) == 0) {
 				copy_value(p + 4, w->font,
 					sizeof(w->font));
+			} else if (strncasecmp(p, "Value", 5) == 0 &&
+			    isspace((unsigned char)p[5])) {
+				int value;
+
+				if (sscanf(p + 5, "%d", &value) == 1) {
+					w->value = value;
+				}
 			} else if (strncasecmp(p, "Colorset", 8) == 0 &&
 			    isspace((unsigned char)p[8])) {
 				int value;
@@ -1350,13 +1357,23 @@ static void apply_widget_autosize(struct state *s)
 		int has_icon;
 
 		if (w->type != WT_PUSHBUTTON && w->type != WT_ITEMDRAW &&
-		    w->type != WT_TEXTFIELD) {
+		    w->type != WT_TEXTFIELD && w->type != WT_CHECKBOX) {
 			continue;
 		}
 		font_h = font_pixel_height(font);
 		has_icon = w->icon[0] != '\0' &&
 			icon_size(s, w->icon, &icon_w, &icon_h) == 0;
 
+		if (w->type == WT_CHECKBOX) {
+			int tw = text_pixel_width(font, title);
+
+			w->h = font_h + 5;
+			w->w = (int)(tw * 1.5);
+			if (w->w < w->h) {
+				w->w = w->h;
+			}
+			continue;
+		}
 		if (w->type == WT_TEXTFIELD) {
 			int tw = text_pixel_width(font, title) + 40;
 
@@ -1366,6 +1383,16 @@ static void apply_widget_autosize(struct state *s)
 			}
 			if (w->value > (int)strlen(w->title)) {
 				w->value = (int)strlen(w->title);
+			}
+			continue;
+		}
+		if (w->type == WT_CHECKBOX) {
+			int tw = text_pixel_width(font, title);
+
+			w->h = font_h + 5;
+			w->w = (int)(tw * 1.5);
+			if (w->w < w->h) {
+				w->w = w->h;
 			}
 			continue;
 		}
@@ -1573,6 +1600,34 @@ static void draw_textfield(struct state *s, cairo_t *cr, struct widget *w,
 	}
 }
 
+static void draw_checkbox(cairo_t *cr, struct state *s, struct widget *w,
+	struct colorset *cs, int pressed)
+{
+	const char *label = w->locale_title[0] != '\0' ?
+		w->locale_title : w->title;
+	const char *font = w->font[0] != '\0' ? w->font : s->default_font;
+	int h = w->h;
+	int label_x = w->x + (int)(h * 1.3);
+
+	/* square relief box */
+	draw_bevel(cr, w->x, w->y, h, h, pressed, cs->bg, cs->hilite,
+		cs->shadow);
+	/* label */
+	draw_text(cr, label_x, w->y, w->w - (label_x - w->x), h, label,
+		ALIGN_LEFT, cs->fg, font);
+	/* cross when checked */
+	if (w->value) {
+		cairo_set_line_width(cr, 2);
+		set_color(cr, cs->fg);
+		cairo_move_to(cr, w->x + 5, w->y + 5);
+		cairo_line_to(cr, w->x + h - 6, w->y + h - 6);
+		cairo_move_to(cr, w->x + 5, w->y + h - 6);
+		cairo_line_to(cr, w->x + h - 6, w->y + 5);
+		cairo_stroke(cr);
+		cairo_set_line_width(cr, 1);
+	}
+}
+
 static struct colorset *widget_colorset(struct state *s, struct widget *w)
 {
 	if (w->colorset >= 0 && w->colorset < 256 &&
@@ -1663,6 +1718,9 @@ static void draw_frame(struct state *s, cairo_t *cr)
 		case WT_TEXTFIELD:
 			draw_textfield(s, cr, w, cs);
 			break;
+		case WT_CHECKBOX:
+			draw_checkbox(cr, s, w, cs, pressed);
+			break;
 		case WT_RECTANGLE:
 			/* Sunken separator: shadow top line, hilite below. */
 			set_color(cr, cs->shadow);
@@ -1751,6 +1809,18 @@ static struct widget *widget_by_id(struct state *s, int id)
 
 static void exec_lines_block(struct state *s, char **lines, int nlines,
 	int start, int end);
+
+static void dispatch_signal(struct state *s, struct widget *w, int signal);
+
+static void handle_widget_click(struct state *s, struct widget *w)
+{
+	if (w->type == WT_CHECKBOX) {
+		w->value = !w->value;
+		log_msg("CheckBox %d value=%d", w->id, w->value);
+		commit_frame(s);
+	}
+	dispatch_signal(s, w, -1);
+}
 
 static void dispatch_signal(struct state *s, struct widget *w, int signal)
 {
@@ -2186,7 +2256,12 @@ static char *eval_function(struct state *s, const char *inner)
 	} else if (strcasecmp(name, "GetTitle") == 0 && nargs >= 1) {
 		struct widget *w = widget_by_id(s, eval_int(s, args[0]));
 
-		result = strdup(w != NULL ? w->title : "");
+		if (w != NULL) {
+			result = strdup(w->locale_title[0] != '\0' ?
+				w->locale_title : w->title);
+		} else {
+			result = strdup("");
+		}
 	} else if (strcasecmp(name, "GetValue") == 0 && nargs >= 1) {
 		struct widget *w = widget_by_id(s, eval_int(s, args[0]));
 		char value[32];
@@ -2838,9 +2913,10 @@ static void dump_after_init(const struct script *sc)
 		const struct widget *w = &sc->widgets[i];
 
 		log_msg("dump: after-init widget %d hidden=%d title='%s' "
-			"pos=%d,%d size=%dx%d font='%s' colorset=%d value=%d",
+			"pos=%d,%d size=%dx%d font='%s' colorset=%d value=%d "
+			"locale='%s'",
 			w->id, w->hidden, w->title, w->x, w->y, w->w, w->h,
-			w->font, w->colorset, w->value);
+			w->font, w->colorset, w->value, w->locale_title);
 	}
 	for (i = 0; i < sc->nvars; i++) {
 		log_msg("dump: after-init var $%s='%s'", sc->vars[i].name,
@@ -3003,7 +3079,7 @@ static void pointer_button(void *data, struct wl_pointer *pointer,
 		if (pressed_id >= 0) {
 			w = widget_by_id(s, pressed_id);
 			if (w != NULL) {
-				dispatch_signal(s, w, -1);
+				handle_widget_click(s, w);
 			}
 		}
 	}
@@ -3516,7 +3592,7 @@ int main(int argc, char **argv)
 						w->id);
 					s.script.pressed_widget = w->id;
 					commit_frame(&s);
-					dispatch_signal(&s, w, -1);
+					handle_widget_click(&s, w);
 				}
 				s.autotrigger_ms = -1;
 			} else if (remaining < timeout) {

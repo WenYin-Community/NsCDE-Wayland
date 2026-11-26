@@ -1,0 +1,24 @@
+#
+# P1-15 synthetic case: CheckBox Value parsing, rendering and toggling.
+# Widget 1: unchecked, Widget 2: checked (Value 1).
+#
+WindowTitle {CheckBox Test}
+WindowSize 260 64
+
+Widget 1
+   Property
+   Size 120 20
+   Position 10 8
+   Type CheckBox
+   Value 0
+   LocaleTitle {Option A}
+End
+
+Widget 2
+   Property
+   Size 120 20
+   Position 10 36
+   Type CheckBox
+   Value 1
+   LocaleTitle {Option B}
+End
