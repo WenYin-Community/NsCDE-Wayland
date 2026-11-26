@@ -46,6 +46,7 @@
 #define COMMAND_MAX 1024
 #define MAX_VARS 64
 #define MAX_TABARGS 16
+#define MAX_ICON_CACHE 16
 
 struct colorset {
 	int defined;
@@ -132,6 +133,13 @@ struct script {
 	char *tabarg[MAX_TABARGS]; /* script arguments, 1-based like FvwmScript */
 };
 
+struct icon_entry {
+	char *path;
+	cairo_surface_t *surface;
+	int width;
+	int height;
+};
+
 struct state {
 	struct wl_display *display;
 	struct wl_registry *registry;
@@ -166,6 +174,10 @@ struct state {
 	/* input */
 	double pointer_x;
 	double pointer_y;
+
+	/* icon cache */
+	struct icon_entry icons[MAX_ICON_CACHE];
+	int n_icons;
 
 	/* autotrigger (headless tests) */
 	int autotrigger_ms;
@@ -902,32 +914,31 @@ static int text_pixel_width(const char *font, const char *text)
 	return width;
 }
 
-/* Look up an icon via ImagePath and return its pixel size. */
-static int icon_size(struct state *s, const char *icon, int *out_w,
-	int *out_h)
+/* Resolve an icon through ImagePath. Returns 0 when found. */
+static int find_image_path(struct state *s, const char *icon, char *out,
+	size_t outsz)
 {
-	char path[4096] = "";
 	const char *p = s->image_path;
 
 	if (icon == NULL || *icon == '\0') {
 		return -1;
 	}
+	out[0] = '\0';
 	if (icon[0] == '/') {
-		snprintf(path, sizeof(path), "%s", icon);
+		snprintf(out, outsz, "%s", icon);
 	} else {
 		while (p != NULL && *p != '\0') {
 			const char *end = strchr(p, ':');
 			size_t len = end != NULL ? (size_t)(end - p) : strlen(p);
 
-			if (len > 0 && len + strlen(icon) + 2 < sizeof(path)) {
+			if (len > 0 && len + strlen(icon) + 2 < outsz) {
 				char cand[4096];
 
 				snprintf(cand, sizeof(cand), "%.*s/%s",
 					(int)len, p, icon);
 				if (access(cand, R_OK) == 0) {
-					snprintf(path, sizeof(path), "%s",
-						cand);
-					break;
+					snprintf(out, outsz, "%s", cand);
+					return 0;
 				}
 			}
 			if (end == NULL) {
@@ -935,19 +946,28 @@ static int icon_size(struct state *s, const char *icon, int *out_w,
 			}
 			p = end + 1;
 		}
-		if (path[0] == '\0') {
+		if (out[0] == '\0') {
 			const char *datadir = getenv("NSCDE_DATADIR");
 
 			if (datadir != NULL) {
-				snprintf(path, sizeof(path), "%s/icons/%s",
-					datadir, icon);
-				if (access(path, R_OK) != 0) {
-					path[0] = '\0';
+				snprintf(out, outsz, "%s/icons/%s", datadir,
+					icon);
+				if (access(out, R_OK) != 0) {
+					out[0] = '\0';
 				}
 			}
 		}
 	}
-	if (path[0] == '\0') {
+	return out[0] != '\0' ? 0 : -1;
+}
+
+/* Look up an icon via ImagePath and return its pixel size. */
+static int icon_size(struct state *s, const char *icon, int *out_w,
+	int *out_h)
+{
+	char path[4096];
+
+	if (find_image_path(s, icon, path, sizeof(path)) < 0) {
 		return -1;
 	}
 	if (gdk_pixbuf_get_file_info(path, out_w, out_h) != NULL) {
@@ -975,6 +995,265 @@ static int icon_size(struct state *s, const char *icon, int *out_w,
 		fclose(fp);
 	}
 	return -1;
+}
+
+/* Read the next quoted string of an XPM file (header/colors/rows). */
+static int xpm_read_quoted(FILE *fp, char *out, size_t outsz)
+{
+	char line[2048];
+
+	while (fgets(line, sizeof(line), fp) != NULL) {
+		char *q = strchr(line, '"');
+		char *end;
+
+		if (q == NULL) {
+			continue;
+		}
+		q++;
+		end = strchr(q, '"');
+		if (end == NULL) {
+			continue;
+		}
+		{
+			size_t len = (size_t)(end - q);
+
+			if (len >= outsz) {
+				len = outsz - 1;
+			}
+			memcpy(out, q, len);
+			out[len] = '\0';
+		}
+		return 1;
+	}
+	return 0;
+}
+
+/* Minimal XPM parser fallback (no gdk-pixbuf loader available). */
+static cairo_surface_t *xpm_parse_surface(const char *path)
+{
+	FILE *fp;
+	char line[2048];
+	int width;
+	int height;
+	int ncolors;
+	int cpp;
+	struct {
+		char key[8];
+		unsigned char r;
+		unsigned char g;
+		unsigned char b;
+		unsigned char a;
+	} colors[256];
+	int i;
+	cairo_surface_t *surface;
+	unsigned char *data;
+	int stride;
+	int x;
+	int y;
+
+	fp = fopen(path, "r");
+	if (fp == NULL) {
+		return NULL;
+	}
+	if (!xpm_read_quoted(fp, line, sizeof(line)) ||
+	    sscanf(line, "%d %d %d %d", &width, &height, &ncolors,
+	    &cpp) != 4 ||
+	    width <= 0 || height <= 0 || width > 2048 || height > 2048 ||
+	    ncolors <= 0 || ncolors > 256 || cpp <= 0 || cpp > 4) {
+		fclose(fp);
+		return NULL;
+	}
+	for (i = 0; i < ncolors; i++) {
+		char *save = NULL;
+		char *token;
+		char *color = NULL;
+		int t = 0;
+
+		if (!xpm_read_quoted(fp, line, sizeof(line))) {
+			fclose(fp);
+			return NULL;
+		}
+		memset(colors[i].key, 0, sizeof(colors[i].key));
+		memcpy(colors[i].key, line, (size_t)cpp);
+		for (token = strtok_r(line, " \t", &save); token != NULL;
+		    token = strtok_r(NULL, " \t", &save)) {
+			if (t == 1 && strcmp(token, "c") == 0) {
+				color = strtok_r(NULL, " \t", &save);
+				break;
+			}
+			t++;
+		}
+		colors[i].r = 0;
+		colors[i].g = 0;
+		colors[i].b = 0;
+		colors[i].a = 255;
+		if (color == NULL || strcasecmp(color, "None") == 0) {
+			colors[i].a = 0;
+		} else if (color[0] == '#') {
+			size_t len = strlen(color);
+
+			if (len == 7) {
+				sscanf(color + 1, "%2hhx%2hhx%2hhx",
+					&colors[i].r, &colors[i].g,
+					&colors[i].b);
+			} else if (len == 13) {
+				unsigned int r;
+				unsigned int g;
+				unsigned int b;
+
+				sscanf(color + 1, "%4x%4x%4x", &r, &g, &b);
+				colors[i].r = (unsigned char)(r >> 8);
+				colors[i].g = (unsigned char)(g >> 8);
+				colors[i].b = (unsigned char)(b >> 8);
+			}
+		} else if (strcasecmp(color, "black") == 0) {
+			/* already black */
+		} else if (strcasecmp(color, "white") == 0) {
+			colors[i].r = colors[i].g = colors[i].b = 255;
+		} else if (strcasecmp(color, "red") == 0) {
+			colors[i].r = 255;
+		} else if (strcasecmp(color, "green") == 0) {
+			colors[i].g = 255;
+		} else if (strcasecmp(color, "blue") == 0) {
+			colors[i].b = 255;
+		}
+	}
+
+	surface = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, width,
+		height);
+	data = cairo_image_surface_get_data(surface);
+	stride = cairo_image_surface_get_stride(surface);
+	memset(data, 0, (size_t)stride * height);
+
+	for (y = 0; y < height; y++) {
+		uint32_t *row = (uint32_t *)(data + (size_t)y * stride);
+
+		if (!xpm_read_quoted(fp, line, sizeof(line))) {
+			cairo_surface_destroy(surface);
+			fclose(fp);
+			return NULL;
+		}
+		for (x = 0; x < width; x++) {
+			char key[8] = { 0 };
+			int k;
+
+			if ((x + 1) * cpp > (int)strlen(line)) {
+				break;
+			}
+			memcpy(key, line + (size_t)x * cpp, (size_t)cpp);
+			for (k = 0; k < ncolors; k++) {
+				if (memcmp(key, colors[k].key,
+				    (size_t)cpp) == 0) {
+					unsigned int a = colors[k].a;
+					unsigned int r = colors[k].r * a / 255;
+					unsigned int g = colors[k].g * a / 255;
+					unsigned int b = colors[k].b * a / 255;
+
+					row[x] = (a << 24) | (r << 16) |
+						(g << 8) | b;
+					break;
+				}
+			}
+		}
+	}
+	cairo_surface_mark_dirty(surface);
+	fclose(fp);
+	return surface;
+}
+
+/* Convert a pixbuf to a premultiplied ARGB32 cairo surface. */
+static cairo_surface_t *pixbuf_to_surface(GdkPixbuf *pixbuf)
+{
+	int width = gdk_pixbuf_get_width(pixbuf);
+	int height = gdk_pixbuf_get_height(pixbuf);
+	int channels = gdk_pixbuf_get_n_channels(pixbuf);
+	int src_stride = gdk_pixbuf_get_rowstride(pixbuf);
+	guchar *src = gdk_pixbuf_get_pixels(pixbuf);
+	cairo_surface_t *surface = cairo_image_surface_create(
+		CAIRO_FORMAT_ARGB32, width, height);
+	unsigned char *data = cairo_image_surface_get_data(surface);
+	int stride = cairo_image_surface_get_stride(surface);
+	int x;
+	int y;
+
+	for (y = 0; y < height; y++) {
+		const guchar *p = src + (size_t)y * src_stride;
+		uint32_t *row = (uint32_t *)(data + (size_t)y * stride);
+
+		for (x = 0; x < width; x++) {
+			unsigned int a = channels >= 4 ? p[3] : 255;
+			unsigned int r = p[0] * a / 255;
+			unsigned int g = p[1] * a / 255;
+			unsigned int b = p[2] * a / 255;
+
+			row[x] = (a << 24) | (r << 16) | (g << 8) | b;
+			p += channels;
+		}
+	}
+	cairo_surface_mark_dirty(surface);
+	return surface;
+}
+
+/* Load (and cache) an icon surface: gdk-pixbuf first, XPM fallback. */
+static cairo_surface_t *load_icon_surface(struct state *s, const char *icon)
+{
+	char path[4096];
+	int i;
+	cairo_surface_t *surface = NULL;
+	int via_fallback = 0;
+
+	if (find_image_path(s, icon, path, sizeof(path)) < 0) {
+		log_msg("icon: not found: %s", icon);
+		return NULL;
+	}
+	for (i = 0; i < s->n_icons; i++) {
+		if (strcmp(s->icons[i].path, path) == 0) {
+			return s->icons[i].surface;
+		}
+	}
+	if (getenv("NSCDE_WL_XPM_FALLBACK") == NULL) {
+		GError *error = NULL;
+		GdkPixbuf *pixbuf = gdk_pixbuf_new_from_file(path, &error);
+
+		if (pixbuf != NULL) {
+			surface = pixbuf_to_surface(pixbuf);
+			s->icons[s->n_icons].width = gdk_pixbuf_get_width(
+				pixbuf);
+			s->icons[s->n_icons].height = gdk_pixbuf_get_height(
+				pixbuf);
+			g_object_unref(pixbuf);
+		} else {
+			log_msg("icon: gdk-pixbuf failed for %s: %s", path,
+				error != NULL ? error->message : "?");
+			if (error != NULL) {
+				g_error_free(error);
+			}
+		}
+	}
+	if (surface == NULL) {
+		surface = xpm_parse_surface(path);
+		via_fallback = 1;
+	}
+	if (surface == NULL) {
+		log_msg("icon: cannot parse %s", path);
+		return NULL;
+	}
+	if (s->n_icons < MAX_ICON_CACHE) {
+		s->icons[s->n_icons].path = strdup(path);
+		s->icons[s->n_icons].surface = surface;
+		if (via_fallback) {
+			s->icons[s->n_icons].width =
+				cairo_image_surface_get_width(surface);
+			s->icons[s->n_icons].height =
+				cairo_image_surface_get_height(surface);
+		}
+		s->n_icons++;
+	}
+	log_msg("icon: loaded '%s' %dx%d%s", icon,
+		cairo_image_surface_get_width(surface),
+		cairo_image_surface_get_height(surface),
+		via_fallback ? " (xpm fallback)" : "");
+	return surface;
 }
 
 /*
@@ -1099,6 +1378,57 @@ static void draw_text(cairo_t *cr, int x, int y, int w, int h,
 	g_object_unref(layout);
 }
 
+static void draw_widget_icon(cairo_t *cr, struct state *s,
+	struct widget *w, struct colorset *cs, int pressed)
+{
+	const char *label = w->locale_title[0] != '\0' ?
+		w->locale_title : w->title;
+	const char *font = w->font[0] != '\0' ? w->font : s->default_font;
+	const char *name = w->icon[0] != '\0' ? w->icon : NULL;
+	cairo_surface_t *surface;
+	int iw;
+	int ih;
+	int ix;
+	int iy;
+	int align = w->align;
+	int offset = pressed ? 1 : 0;
+
+	if (name == NULL) {
+		if (w->type == WT_PUSHBUTTON) {
+			draw_text(cr, w->x, w->y, w->w, w->h, label,
+				align != ALIGN_NONE ? align : ALIGN_CENTER,
+				cs->fg, font);
+		} else {
+			draw_text(cr, w->x, w->y, w->w, w->h, label,
+				align, cs->fg, font);
+		}
+		return;
+	}
+	surface = load_icon_surface(s, name);
+	if (surface == NULL) {
+		/* Fall back to text so widgets stay usable. */
+		draw_text(cr, w->x, w->y, w->w, w->h, label,
+			align != ALIGN_NONE ? align : ALIGN_CENTER, cs->fg,
+			font);
+		return;
+	}
+	iw = cairo_image_surface_get_width(surface);
+	ih = cairo_image_surface_get_height(surface);
+	ix = w->x + (w->w - iw) / 2 + offset;
+	iy = w->y + (w->h - ih) / 2 + offset;
+	cairo_set_source_surface(cr, surface, ix, iy);
+	cairo_paint(cr);
+
+	if (label != NULL && *label != '\0') {
+		int font_h = font_pixel_height(font);
+		int top = w->y + ih + (w->h - ih) * 3 / 4;
+
+		draw_text(cr, w->x, top, w->w, font_h, label,
+			align != ALIGN_NONE ? align : ALIGN_CENTER, cs->fg,
+			font);
+	}
+}
+
 static void draw_frame(struct state *s, cairo_t *cr)
 {
 	struct colorset *cs = active_colorset(s);
@@ -1111,10 +1441,6 @@ static void draw_frame(struct state *s, cairo_t *cr)
 
 	for (i = 0; i < sc->nwidgets; i++) {
 		struct widget *w = &sc->widgets[i];
-		const char *label = w->locale_title[0] != '\0' ?
-			w->locale_title : w->title;
-		const char *font = w->font[0] != '\0' ?
-			w->font : s->default_font;
 		int pressed = (sc->pressed_widget == w->id);
 
 		if (w->hidden) {
@@ -1124,13 +1450,10 @@ static void draw_frame(struct state *s, cairo_t *cr)
 		case WT_PUSHBUTTON:
 			draw_bevel(cr, w->x, w->y, w->w, w->h, pressed,
 				cs->bg, cs->hilite, cs->shadow);
-			draw_text(cr, w->x, w->y, w->w, w->h, label,
-				w->align != ALIGN_NONE ? w->align :
-				ALIGN_CENTER, cs->fg, font);
+			draw_widget_icon(cr, s, w, cs, pressed);
 			break;
 		case WT_ITEMDRAW:
-			draw_text(cr, w->x, w->y, w->w, w->h, label,
-				w->align, cs->fg, font);
+			draw_widget_icon(cr, s, w, cs, 0);
 			break;
 		case WT_RECTANGLE:
 			/* Sunken separator: shadow top line, hilite below. */

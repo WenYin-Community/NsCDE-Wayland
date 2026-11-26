@@ -569,3 +569,8 @@ labwc 源码并做 Phase 0 复测，**根因已定位：旧 `rc.xml.in` 把 `<de
   ImagePath 图标尺寸探测（gdk-pixbuf + XPM 头回退）；ActionForm 按钮
   96x1→96x35，合成图标用例 40x0→40x32；绘制同步使用脚本字体。
   `make test-compat` 四项全绿。详见差距文档 §10。
+- ✅ **P1-8（2026-11-26）**：图标实际绘制——gdk-pixbuf 加载 + 内置 XPM
+  解析器回退 + 路径级缓存；`draw_widget_icon` 按 `DrawIconStr` 规则居中
+  （按下偏移 1px，图标+文字时文字位于下 3/4）；ActionForm Widget 3 的
+  Question 图标显示（双路径截图各 212 个图标像素）；截图+像素双重验收，
+  `make test-compat` 五项全绿。详见差距文档 §11。

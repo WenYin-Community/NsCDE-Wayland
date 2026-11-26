@@ -318,3 +318,37 @@ ActionForm:  widget 4 OK     size=96x35   ← 原 96x1（font 15px → 23+12）
 SendSignal/Quit/Key（P1-9）、ItemDraw 图标+文字混排绘制（P1-5）、
 InputForm/ExecDialog。
 
+## 11. P1-8 实施结果（2026-11-26，已完成 ✅）
+
+**实现**：
+
+- `find_image_path()`：从 `ImagePath` 逐段解析（含 `NSCDE_DATADIR/icons`
+  兜底）；
+- 图标加载 `load_icon_surface()`：
+  - 首选 **gdk-pixbuf**（`gdk_pixbuf_new_from_file`，XPM/PNG 均可）；
+  - 失败时回退**内置 XPM 解析器** `xpm_parse_surface()`：解析首行尺寸、
+    颜色表（`None` 透明、`#rrggbb`/`#rrrrggggbbbb`、常用颜色名）、
+    像素行，构建预乘 ARGB32 cairo surface；
+  - 路径级缓存（16 项），日志记录 `icon: loaded '<name>' WxH`
+    （回退路径标注 `(xpm fallback)`）；
+- 渲染 `draw_widget_icon()`（照 fvwm3 `DrawIconStr`）：
+  - 图标居中于控件，按下态偏移 1px；
+  - 无图标 → 文字（原逻辑）；
+  - 图标+文字 → 图标居中、文字绘制在下 3/4 区域（`icon_h + 3/4 剩余` 基线规则）；
+  - ActionForm/PushButton/ItemDraw 共用。
+
+**实测证据**：
+
+```
+icon: loaded 'NsCDE/Question.xpm' 20x22            ← gdk-pixbuf
+icon: loaded 'NsCDE/Question.xpm' 20x22 (xpm fallback)  ← 强制回退
+截图 Widget 3 区域（16,20,32x32）黑色图标像素：212（两条路径一致）
+```
+
+- 截图确认 ActionForm 显示 Question 图标；
+- 五项验收全绿：`phase 0`、`p1-1`、`p1-2`、`p1-6`、`p1-8`
+  （`make test-compat`）。
+
+**剩余（按计划）**：SendSignal/Quit/Key（P1-9）、ItemDraw 图标+文字混排
+细节（本步已实现基础布局，P1-5 补对齐/裁剪）、InputForm/ExecDialog。
+
