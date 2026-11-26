@@ -28,6 +28,9 @@ ext_workspace_xml = join_paths(wpp_pkgdatadir, 'staging', 'ext-workspace',
 # Shared module-protocol primitives (fvwm3 wire format).
 subdir('proto')
 
+# Vendored fvwm3 FvwmScript parser (Phase 2).
+subdir('parser')
+
 # PoC ext-workspace probe and, later, event-bridge helpers.
 subdir('tools')
 

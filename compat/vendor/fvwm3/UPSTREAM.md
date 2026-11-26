@@ -9,13 +9,16 @@
 
 | 路径 | 来源 | 说明 |
 |---|---|---|
-| `FvwmScript/` | `modules/FvwmScript/` | 全部源码（含 `script.y`/`scanner.l`/`Widgets/`/`Scripts/`），移除上游 `meson.build` |
-| `libs/` | `libs/` 子集 | 协议与工具参考：`Module.[ch]`、`Colorset.[ch]`、`Parse.[ch]`、`Strings.[ch]`、`charmap.[ch]`、`fvwmlib.h`、`defaults.h` |
+| `FvwmScript/` | `modules/FvwmScript/` | 全部源码（含 `script.y`/`scanner.l`/预生成 `script.c`/`scanner.c`/`Widgets/`/`Scripts/`），移除上游 `meson.build` |
+| `libs/` | `libs/` | 全部 `*.h`（75 个，供解析器头文件依赖）+ 协议/工具实现：`Module.c`、`Colorset.c`、`Parse.c`、`Strings.c`、`charmap.c`、`fvwmlib.h`、`defaults.h`、`safemalloc.h` 等 |
 
 ## 本地改动
 
 **无**。vendored 文件保持上游原样（含版权头与 GPL-2-or-later 声明）。
-新代码（Wayland 窗口层、compatd）位于 `compat/` 的其他目录，不修改 vendored 文件。
+新代码（Wayland 窗口层、compatd、parser 接入层）位于 `compat/` 的其他目录，
+不修改 vendored 文件。解析器接入见 `docs/phase2-parser-plan.md`：
+`compat/parser/` 提供 stub `config.h` 与 10 符号 shim，直接编译上游预生成
+`script.c`/`scanner.c`。
 
 ## 用途与计划
 

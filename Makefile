@@ -100,3 +100,4 @@ test-compat: compat
 	compat/test/p1-17-expansion.sh
 	compat/test/inputform-gate.sh
 	compat/test/execdialog-gate.sh
+	compat/test/p2-1-parser.sh

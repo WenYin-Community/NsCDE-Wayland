@@ -191,3 +191,41 @@ int compat_parse_script(const char *path, const char *script_name);
 
 **Phase 2 门槛**：生成解析器成为唯一解析路径；39 脚本全部可解析、
 冒烟矩阵 ≥ 20 脚本可启动（全量交互留 Phase 3）。
+
+## 9. P2-1 实施结果（2026-11-26，已完成 ✅）
+
+**落地内容**：
+
+- **vendor 补全**：`compat/vendor/fvwm3/libs/` 现含上游全部 75 个 `.h`
+  + `Parse.c`/`Strings.c`（UPSTREAM.md 已更新）；
+- **`compat/parser/`**：
+  - `include/config.h`：stub（HAVE_XFT/XRENDER/XRANDR/XPM/SHAPE/
+    STRINGS_H，不含 XCURSOR）；
+  - `shim.c`：fxcalloc/fxmalloc/fxrealloc/fxstrdup、FGettext*、
+    fvwm_debug、AllocColorset、`ScriptName`；
+  - `parser-entry.[ch]`：`compat_parse_script(path, name, result)` →
+    `InitVarGlob` + `yyin` + `yyparse`，返回标题/尺寸/对象数；
+  - `probe.c`：`compat-parse-probe` 命令行；
+  - `meson.build`：静态库 `compat-parser`（上游预生成 script.c/scanner.c
+    + libyywrap + Parse.c + Strings.c + shim + entry），依赖
+    freetype2/fontconfig，`-D_GNU_SOURCE`；已挂入 `compat/meson.build`。
+- **验收**：`compat/test/p2-1-parser.sh`（已入 `make test-compat`）。
+
+**实测结果**：
+
+```
+ActionForm:  ok=1 title='Question' size=400x134 objects=6
+InputForm:   ok=1 title='User Input Required' size=320x124 objects=7
+ExecDialog:  ok=1 title='Execute a command ...' size=386x174 objects=8
+全部 39 脚本：parsed=38, rejected=1
+```
+
+**发现（vendor 脚本缺陷）**：`DefaultApps` 在真实语法下于第 22 行报
+syntax error——`GetOutput {awk '/…/{print $3; exit}' …}` 的内层 `{`/`}`
+违反 fvwm3 的 gstr 规则（`script.y` 词法不允许字符串内嵌花括号），
+**真实 FVWM 同样会拒绝该脚本**。该文件作者为 Wenyin Root（非上游原始
+脚本），应视为 NsCDE 侧待修数据；本次不改 vendor，记录于验收脚本与
+P2-2 差异清单。
+
+**下一步（P2-2）**：用生成解析器与手写解析器对比 39 脚本的
+对象/块/指令统计，形成差异清单；随后 P2-3（执行引擎切 Bloc）。

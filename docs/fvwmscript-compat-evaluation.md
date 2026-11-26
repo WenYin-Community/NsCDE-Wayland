@@ -640,5 +640,10 @@ labwc 源码并做 Phase 0 复测，**根因已定位：旧 `rc.xml.in` 把 `<de
   stub config.h + 9 符号 shim」下独立编译并正确解析 ActionForm
   （title=Question/400x134/6 objects）；外部符号仅 10 个；推荐编译上游
   预生成 script.c/scanner.c（bison/flex 重生成可选）+ 分三步把执行引擎
-  迁移到 Bloc/Instr 表。下一步 P2-1（vendor 头文件补全 + compat-parser
-  骨架与 meson 接入）。
+  迁移到 Bloc/Instr 表。
+- ✅ **P2-1（2026-11-26）**：vendor 补全 75 个 libs 头文件 + Parse.c/
+  Strings.c；`compat/parser/`（config.h/shim/entry/probe/meson）落地，
+  `compat-parser` 静态库与 `compat-parse-probe` 构建通过；三 gate 脚本
+  解析正确，**39 脚本 38 通过**——`DefaultApps` 被真实语法拒绝（第 22 行
+  awk 内嵌花括号违反 gstr，真实 FVWM 同样拒绝，vendor 数据缺陷已记录）；
+  新增 `p2-1-parser.sh`。下一步：P2-2 双解析统计对比。
