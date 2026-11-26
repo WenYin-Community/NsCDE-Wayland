@@ -65,6 +65,8 @@ static long now_ms(void)
 	return ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
 }
 
+static void execute_command(const char *command);
+
 static void log_msg(const char *fmt, ...)
 {
 	va_list ap;
@@ -167,12 +169,23 @@ static void spawn_module(const char *script, const char *alias,
 	modules[nmodules].pid = pid;
 	modules[nmodules].to_fvwm = to_fvwm[0];
 	modules[nmodules].from_fvwm = from_fvwm[1];
-	modules[nmodules].alias = strdup(alias != NULL ? alias : "module");
+	{
+		const char *slash = alias != NULL ? strrchr(alias, '/') : NULL;
+		const char *alias_name = slash != NULL ? slash + 1 :
+			(alias != NULL ? alias : "module");
+
+		modules[nmodules].alias = strdup(alias_name);
+	}
 	modules[nmodules].mask = 0;
 	nmodules++;
-	log_msg("spawned module '%s' (pid %d, script %s, args=%d)",
-		alias != NULL ? alias : "module", (int)pid, script,
-		n_extra);
+	{
+		const char *slash = alias != NULL ? strrchr(alias, '/') : NULL;
+		const char *alias_name = slash != NULL ? slash + 1 :
+			(alias != NULL ? alias : "module");
+
+		log_msg("spawned module '%s' (pid %d, script %s, args=%d)",
+			alias_name, (int)pid, script, n_extra);
+	}
 }
 
 static void remove_module(int index)
@@ -230,8 +243,8 @@ static void run_timers(void)
 			continue;
 		}
 		timers[i].active = 0;
-		/* Deferred commands are executed with a small shell. */
 		log_msg("timer due: %s", timers[i].command);
+		execute_command(timers[i].command);
 		free(timers[i].command);
 		timers[i].command = NULL;
 	}

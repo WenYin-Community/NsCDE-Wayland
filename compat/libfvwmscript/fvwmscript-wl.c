@@ -2180,7 +2180,8 @@ static char *eval_function(struct state *s, const char *inner)
 		} else {
 			result = strdup("");
 		}
-	} else if (strcasecmp(name, "GetLastString") == 0) {
+	} else if (strcasecmp(name, "LastString") == 0 ||
+	    strcasecmp(name, "GetLastString") == 0) {
 		result = strdup(s->script.last_string);
 	} else if (strcasecmp(name, "GetTitle") == 0 && nargs >= 1) {
 		struct widget *w = widget_by_id(s, eval_int(s, args[0]));
@@ -2645,6 +2646,21 @@ static void exec_script_statement(struct state *s, const char *line)
 				sc->window_title : sc->title);
 		}
 		log_msg("init: ChangeWindowTitle = '%s'", sc->window_title);
+	} else if (strcasecmp(name, "ChangeColorset") == 0 && nargs >= 2) {
+		int id = eval_int(s, args[0]);
+		int colorset = eval_int(s, args[1]);
+
+		if (id == 0) {
+			s->script.colorset = colorset;
+		} else {
+			struct widget *w = widget_by_id(s, id);
+
+			if (w != NULL) {
+				w->colorset = colorset;
+			}
+		}
+		log_msg("ChangeColorset %d = %d", id, colorset);
+		commit_frame(s);
 	} else if (strcasecmp(name, "ChangeValue") == 0 && nargs >= 2) {
 		struct widget *w = widget_by_id(s, eval_int(s, args[0]));
 
@@ -3532,8 +3548,49 @@ int main(int argc, char **argv)
 				break;
 			}
 			if (pkt.type == COMPAT_M_STRING && pkt.size > 3) {
-				log_msg("message from compatd: %.120s",
-					(const char *)&pkt.body[3]);
+				const char *text =
+					(const char *)&pkt.body[3];
+				char work[2048];
+				char type[64];
+				int consumed = 0;
+
+				snprintf(work, sizeof(work), "%s", text);
+				if (sscanf(work, "%63s %n", type,
+				    &consumed) == 1 &&
+				    (strcasecmp(type, "SendString") == 0 ||
+				    strcasecmp(type, "CheckBinding") == 0)) {
+					char *action = work + consumed;
+					int wid = 0;
+					int sig = 0;
+					int used = 0;
+
+					if (sscanf(action, "%d %d %n", &wid,
+					    &sig, &used) >= 2) {
+						char *rest = action + used;
+						struct widget *w;
+
+						while (isspace(
+						    (unsigned char)*rest)) {
+							rest++;
+						}
+						snprintf(s.script.last_string,
+							sizeof(s.script.last_string),
+							"%s", rest);
+						log_msg("SendString widget %d "
+							"signal %d last='%s'",
+							wid, sig,
+							s.script.last_string);
+						w = widget_by_id(&s, wid);
+						if (w != NULL) {
+							dispatch_signal(&s, w,
+								sig);
+						}
+						commit_frame(&s);
+					}
+				} else {
+					log_msg("message from compatd: %.120s",
+						text);
+				}
 			} else if (pkt.type == COMPAT_M_CONFIG_INFO &&
 			    pkt.size > 3) {
 				const char *text =

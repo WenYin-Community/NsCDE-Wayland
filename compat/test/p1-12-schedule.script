@@ -1,0 +1,10 @@
+#
+# P1-12 synthetic case: Schedule must actually execute its command.
+#
+WindowTitle {Schedule Test}
+WindowSize 120 40
+
+Init
+Begin
+   Do {Schedule 120 InfoStoreAdd p1_12.value 7}
+End

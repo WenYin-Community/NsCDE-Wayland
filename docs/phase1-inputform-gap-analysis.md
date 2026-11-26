@@ -234,3 +234,42 @@ no modules left, exiting            ← OK 分支最终 Quit
 **剩余**：P1-12/P1-13（Schedule 真正执行、模块 alias=脚本基名、入站
 M_STRING 解析、ChangeColorset）、P1-14（SendToScript，Phase 3 前置）、
 ExecDialog。
+
+## 9. P1-12/P1-13 实施结果（2026-11-26，已完成 ✅）
+
+**实现**：
+
+- **compatd Schedule 真正执行**：到期定时器命令走完整命令解释器
+  （不再只记录），支持 `Schedule <ms> <fvwm 命令>` 任意组合；
+- **模块 alias = 脚本基名**：`spawn_module` 取路径 basename
+  （`InputForm`），`SendToModule InputForm …` 与
+  `NSCDE-Subpanel*` 等按名路由恢复；
+- **入站 M_STRING 解析**（模块侧，fvwm3 `SendMsgAndString` 语义）：
+  文本 `SendString <widget> <signal> <rest>` → 设置 `LastString` →
+  投递信号到目标控件 → 重绘；
+- **ChangeColorset**：`ChangeColorset <widget> <n>` 修改控件配色并重绘；
+  `widget 0` 等价主配色切换（`ChangeMainColorset`）；
+- **`LastString` 函数**（fvwm3 原名；兼容 `GetLastString`）。
+
+**实测证据**（InputForm 三条 workaround 定时消息）：
+
+```
+compatd: spawned module 'InputForm'
+compatd: timer due: SendToModule InputForm SendString 10 1 workaround   ×3
+compatd: SendToModule -> InputForm: SendString 10 1 workaround          ×3
+fvwmscript-wl: SendString widget 10 signal 1 last='workaround'
+fvwmscript-wl: dispatch widget 10 signal 1 (7 line(s))
+fvwmscript-wl: ChangeColorset 10 = 20
+fvwmscript-wl: ChangeColorset 2 = 20
+```
+
+独立用例：`Schedule 120 InfoStoreAdd p1_12.value 7` → compatd
+`InfoStoreAdd p1_12.value=7`。
+
+- 九项验收全绿（新增 `p1-12-schedule.sh`）：`phase 0`、`p1-1`、`p1-2`、
+  `p1-6`、`p1-8`、`p1-9`、`p1-10`、`p1-11`、`p1-12/p1-13`。
+
+**InputForm standalone 链路现已完整**：渲染（提示/输入框/图标/按钮）→
+Init（变量/If/字体/按键）→ 编辑与取回（GetTitle）→ OK/Dismiss 动作
+（InfoStoreAdd + Schedule）→ TextField 配色 workaround。剩余仅 P1-14
+（SendToScript 父子模式，Phase 3 前置）与 ExecDialog。

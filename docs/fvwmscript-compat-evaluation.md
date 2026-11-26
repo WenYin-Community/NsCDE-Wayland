@@ -595,5 +595,11 @@ labwc 源码并做 Phase 0 复测，**根因已定位：旧 `rc.xml.in` 把 `<de
   输入框显示 Seed（colorset 20，截图像素校验 bg=6336/light=622）、
   ChangeValue 228→4、键入 SeedTyped 后 OK → `InfoStoreAdd
   inputform.text=SeedTyped`；新增 `p1-11-textfield.sh`，八项全绿。
-  剩余：P1-12/P1-13（Schedule 执行、alias/M_STRING、ChangeColorset）、
-  ExecDialog。
+- ✅ **P1-12/P1-13（2026-11-26）**：compatd `Schedule` 真正执行（走完整
+  命令解释器）、模块 alias=脚本基名、入站 M_STRING
+  （`SendString <wid> <sig> <text>`）解析并投递、`ChangeColorset`
+  （widget 0=主配色）、`LastString` 函数；InputForm 三条 workaround
+  链路实测（timer→SendToModule→M_STRING→ChangeColorset 10/2=20），
+  独立 Schedule→InfoStoreAdd 用例通过；新增 `p1-12-schedule.sh`，
+  九项全绿。InputForm standalone 链路完整，剩余 P1-14
+  （SendToScript，Phase 3 前置）与 ExecDialog。
