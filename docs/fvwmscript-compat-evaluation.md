@@ -601,5 +601,9 @@ labwc 源码并做 Phase 0 复测，**根因已定位：旧 `rc.xml.in` 把 `<de
   （widget 0=主配色）、`LastString` 函数；InputForm 三条 workaround
   链路实测（timer→SendToModule→M_STRING→ChangeColorset 10/2=20），
   独立 Schedule→InfoStoreAdd 用例通过；新增 `p1-12-schedule.sh`，
-  九项全绿。InputForm standalone 链路完整，剩余 P1-14
-  （SendToScript，Phase 3 前置）与 ExecDialog。
+  九项全绿。
+- ✅ **InputForm gate（2026-11-26）**：`compat/test/inputform-gate.sh`
+  合并五段（渲染像素、ChangeValue、workaround 链路、编辑+OK→
+  InfoStoreAdd、Dismiss→Quit）；`RESULT: InputForm gate passed
+  (render, TextField, OK/Dismiss, workaround chain)`，全量回归十项全绿。
+  **Phase 1 剩余：ExecDialog 加载与差距评估、P1-14 SendToScript**。

@@ -273,3 +273,21 @@ fvwmscript-wl: ChangeColorset 2 = 20
 Init（变量/If/字体/按键）→ 编辑与取回（GetTitle）→ OK/Dismiss 动作
 （InfoStoreAdd + Schedule）→ TextField 配色 workaround。剩余仅 P1-14
 （SendToScript 父子模式，Phase 3 前置）与 ExecDialog。
+
+## 10. InputForm 综合验收 gate（2026-11-26，✅ 通过）
+
+`compat/test/inputform-gate.sh` 合并五段验证（`make test-compat` 内自动运行）：
+
+| 段 | 验证内容 | 结果 |
+|---|---|---|
+| 1 | 渲染：窗口定位 + TextField 区域像素（colorset 20 背景 6336px、文本 622px）、`unknown_lines=0` | ✅ |
+| 2 | ChangeValue 228→4（TextField value 语义） | ✅ |
+| 3 | workaround 链路：Schedule → SendToModule InputForm → M_STRING `SendString 10 1 workaround` → `ChangeColorset 10/2 = 20` | ✅ |
+| 4 | 编辑 + OK：键入 `Typed` → `SeedTyped` → GetTitle → `InfoStoreAdd inputform.text=SeedTyped` → case 2 Quit → 模块退出 | ✅ |
+| 5 | Dismiss：`Do $CancelAction`（Nop）→ `SendSignal 5 2` → case 2 Quit → 模块退出 | ✅ |
+
+`RESULT: InputForm gate passed (render, TextField, OK/Dismiss, workaround chain)`；
+全量回归十项全绿。
+
+**Phase 1 剩余**：ExecDialog（加载与差距评估）、P1-14（SendToScript 父子
+IPC，Phase 3 前置）。
