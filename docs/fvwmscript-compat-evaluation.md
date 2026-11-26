@@ -563,3 +563,9 @@ labwc 源码并做 Phase 0 复测，**根因已定位：旧 `rc.xml.in` 把 `<de
   ActionForm Init 带参执行成功（$Txt1 经 fold 管道取得 'Proceed'、
   窗口标题 'Demo'、Widget 2 隐藏、按钮标题更新），`make test-compat`
   三项全绿。详见差距文档 §9。
+- ✅ **P1-6（2026-11-26，含 P1-7 映射前置）**：控件初始化自动增高
+  （PushButton font+12/icon+10/icon+2*(font+10)、ItemDraw font+2/icon、
+  icon+title 规则，照 fvwm3 Init*）；Xft→Pango 字体映射与度量、
+  ImagePath 图标尺寸探测（gdk-pixbuf + XPM 头回退）；ActionForm 按钮
+  96x1→96x35，合成图标用例 40x0→40x32；绘制同步使用脚本字体。
+  `make test-compat` 四项全绿。详见差距文档 §10。

@@ -1,0 +1,20 @@
+#
+# P1-6 synthetic case: PushButton with icon and no title.
+# Expected auto-size: height = icon_h + 10 = 32 for NsCDE/Question.xpm (20x22).
+#
+WindowTitle {AutoSize Icon}
+WindowSize 160 80
+
+Widget 1
+Property
+   Position 16 16
+   Size 40 0
+   Type PushButton
+   Icon NsCDE/Question.xpm
+   Title {}
+Main
+   Case message of
+   SingleClic :
+   Begin
+   End
+End

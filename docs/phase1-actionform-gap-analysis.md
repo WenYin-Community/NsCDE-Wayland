@@ -275,3 +275,46 @@ after-init widget 2 hidden=1
 按钮 h=0 自动增高（P1-6）、SendSignal/Quit/Key（P1-9）、ItemDraw 图标与
 文本混排（P1-5）、InputForm/ExecDialog（后续）。
 
+## 10. P1-6 实施结果（2026-11-26，已完成 ✅）
+
+**实现**（控件初始化阶段自动增高，规则照 fvwm3 `InitPushButton()`/
+`InitItemDraw()`）：
+
+- `font_description()`：Xft 字体串 → Pango 描述（`xft:Family:Weight:Slant:
+  size=N` 与 `xft:::pixelsize=N`；`pixelsize` 用 absolute size，`size` 用
+  点大小；weight/slant 映射 Medium/Bold/Italic/Oblique）；
+- `font_pixel_height()`：Pango metrics ascent+descent；
+- `text_pixel_width()`：Pango 布局测量（用于宽度增长规则）；
+- `icon_size()`：`ImagePath` 逐段搜索 + gdk-pixbuf 尺寸探测，XPM loader
+  不可用时回退解析 XPM 首行尺寸（`"w h colors chars"`）；
+- `apply_widget_autosize()`（在 config dump 之后、窗口创建之前执行）：
+  - PushButton 无图标：`h >= font_h+12`，标题非空时 `w >= text_w+16`；
+  - PushButton 仅图标：`h >= icon_h+10`，`w >= icon_w+10`；
+  - PushButton 图标+标题：`h >= icon_h+2*(font_h+10)`；
+  - ItemDraw 仅标题：`h >= font_h+2`、`w >= text_w+2`；
+  - ItemDraw 仅图标：`h >= icon_h`、`w >= icon_w`；
+  - ItemDraw 图标+标题：`h = icon_h+font_h+2`；
+  - Rectangle 等其余类型不参与；
+- 绘制同步改用解析后的字体（`draw_text` 接收字体串），使测量与渲染一致
+  ——**P1-7 的 Xft→Pango 映射已作为前置一并落地**（剩余仅为 foundry/
+  复杂权重等边缘串兼容）。
+
+**实测证据**（headless labwc 0.20.2）：
+
+```
+ActionForm:  widget 4 OK     size=96x35   ← 原 96x1（font 15px → 23+12）
+             widget 5 Cancel size=96x35
+             widget 1 ItemDraw  size=380x20（标题在 autosize 时为空，不增高）
+             widget 3 图标       size=32x32（声明 32 ≥ 图标 20x22）
+             widget 6 Rectangle  size=392x1（不增高）
+合成用例:    PushButton 40x0 + Question.xpm(20x22) → size=40x32（22+10）
+```
+
+- 截图确认：OK/Cancel 为正常浮雕高度按钮，文本按 ChangeFont 后的
+  `DejaVu Serif 10pt` 渲染；
+- 四项验收全绿：`phase 0`、`p1-1`、`p1-2`、`p1-6`（`make test-compat`）。
+
+**剩余（按计划）**：XPM 图标实际绘制（P1-8，尺寸探测已就绪）、
+SendSignal/Quit/Key（P1-9）、ItemDraw 图标+文字混排绘制（P1-5）、
+InputForm/ExecDialog。
+

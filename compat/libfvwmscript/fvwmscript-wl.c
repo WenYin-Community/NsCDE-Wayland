@@ -19,6 +19,7 @@
 #define _GNU_SOURCE
 
 #include <cairo/cairo.h>
+#include <gdk-pixbuf/gdk-pixbuf.h>
 #include <ctype.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -784,8 +785,292 @@ static void draw_bevel(cairo_t *cr, int x, int y, int w, int h,
 	cairo_fill(cr);
 }
 
+/* --- font and icon metrics (P1-6) ------------------------------------ */
+
+static PangoFontDescription *font_description(const char *font)
+{
+	PangoFontDescription *desc;
+	char buf[256];
+	char *save = NULL;
+	char *token;
+	char family[128] = "";
+	char style_weight[32] = "";
+	char style_slant[32] = "";
+	int pixelsize = 0;
+	int pointsize = 0;
+
+	if (font == NULL || *font == '\0') {
+		return pango_font_description_from_string("sans 11");
+	}
+	if (strncasecmp(font, "xft:", 4) != 0) {
+		return pango_font_description_from_string(font);
+	}
+	snprintf(buf, sizeof(buf), "%s", font + 4);
+	token = strtok_r(buf, ":", &save);
+	while (token != NULL) {
+		if (strncasecmp(token, "pixelsize=", 10) == 0) {
+			pixelsize = atoi(token + 10);
+		} else if (strncasecmp(token, "size=", 5) == 0) {
+			pointsize = atoi(token + 5);
+		} else if (*token != '\0' && family[0] == '\0' &&
+		    strchr(token, '=') == NULL) {
+			snprintf(family, sizeof(family), "%s", token);
+		} else if (strcasecmp(token, "Bold") == 0 ||
+		    strcasecmp(token, "Medium") == 0 ||
+		    strcasecmp(token, "Book") == 0 ||
+		    strcasecmp(token, "Regular") == 0) {
+			snprintf(style_weight, sizeof(style_weight), "%s",
+				token);
+		} else if (strcasecmp(token, "Italic") == 0 ||
+		    strcasecmp(token, "Oblique") == 0) {
+			snprintf(style_slant, sizeof(style_slant), "%s",
+				token);
+		}
+		token = strtok_r(NULL, ":", &save);
+	}
+	desc = pango_font_description_new();
+	pango_font_description_set_family(desc,
+		family[0] != '\0' ? family : "sans");
+	if (strcasecmp(style_weight, "Bold") == 0) {
+		pango_font_description_set_weight(desc, PANGO_WEIGHT_BOLD);
+	} else if (strcasecmp(style_weight, "Medium") == 0) {
+		pango_font_description_set_weight(desc, PANGO_WEIGHT_MEDIUM);
+	}
+	if (strcasecmp(style_slant, "Italic") == 0) {
+		pango_font_description_set_style(desc, PANGO_STYLE_ITALIC);
+	} else if (strcasecmp(style_slant, "Oblique") == 0) {
+		pango_font_description_set_style(desc, PANGO_STYLE_OBLIQUE);
+	}
+	if (pixelsize > 0) {
+		pango_font_description_set_absolute_size(desc,
+			pixelsize * PANGO_SCALE);
+	} else if (pointsize > 0) {
+		pango_font_description_set_size(desc, pointsize * PANGO_SCALE);
+	} else {
+		pango_font_description_set_size(desc, 11 * PANGO_SCALE);
+	}
+	return desc;
+}
+
+static int font_pixel_height(const char *font)
+{
+	PangoFontDescription *desc = font_description(font);
+	PangoFontMap *map = pango_cairo_font_map_get_default();
+	PangoContext *context = pango_font_map_create_context(map);
+	PangoFont *pfont = pango_font_map_load_font(map, context, desc);
+	int height = 14;
+
+	if (pfont != NULL) {
+		PangoFontMetrics *metrics = pango_font_get_metrics(pfont, NULL);
+
+		if (metrics != NULL) {
+			height = (pango_font_metrics_get_ascent(metrics) +
+				pango_font_metrics_get_descent(metrics)) /
+				PANGO_SCALE;
+			pango_font_metrics_unref(metrics);
+		}
+		g_object_unref(pfont);
+	}
+	g_object_unref(context);
+	pango_font_description_free(desc);
+	return height > 0 ? height : 14;
+}
+
+static int text_pixel_width(const char *font, const char *text)
+{
+	cairo_surface_t *surface;
+	cairo_t *cr;
+	PangoLayout *layout;
+	PangoFontDescription *desc;
+	int width = 0;
+	int height = 0;
+
+	if (text == NULL || *text == '\0') {
+		return 0;
+	}
+	surface = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, 1, 1);
+	cr = cairo_create(surface);
+	layout = pango_cairo_create_layout(cr);
+	desc = font_description(font);
+	pango_layout_set_font_description(layout, desc);
+	pango_layout_set_text(layout, text, -1);
+	pango_layout_get_pixel_size(layout, &width, &height);
+	pango_font_description_free(desc);
+	g_object_unref(layout);
+	cairo_destroy(cr);
+	cairo_surface_destroy(surface);
+	return width;
+}
+
+/* Look up an icon via ImagePath and return its pixel size. */
+static int icon_size(struct state *s, const char *icon, int *out_w,
+	int *out_h)
+{
+	char path[4096] = "";
+	const char *p = s->image_path;
+
+	if (icon == NULL || *icon == '\0') {
+		return -1;
+	}
+	if (icon[0] == '/') {
+		snprintf(path, sizeof(path), "%s", icon);
+	} else {
+		while (p != NULL && *p != '\0') {
+			const char *end = strchr(p, ':');
+			size_t len = end != NULL ? (size_t)(end - p) : strlen(p);
+
+			if (len > 0 && len + strlen(icon) + 2 < sizeof(path)) {
+				char cand[4096];
+
+				snprintf(cand, sizeof(cand), "%.*s/%s",
+					(int)len, p, icon);
+				if (access(cand, R_OK) == 0) {
+					snprintf(path, sizeof(path), "%s",
+						cand);
+					break;
+				}
+			}
+			if (end == NULL) {
+				break;
+			}
+			p = end + 1;
+		}
+		if (path[0] == '\0') {
+			const char *datadir = getenv("NSCDE_DATADIR");
+
+			if (datadir != NULL) {
+				snprintf(path, sizeof(path), "%s/icons/%s",
+					datadir, icon);
+				if (access(path, R_OK) != 0) {
+					path[0] = '\0';
+				}
+			}
+		}
+	}
+	if (path[0] == '\0') {
+		return -1;
+	}
+	if (gdk_pixbuf_get_file_info(path, out_w, out_h) != NULL) {
+		return 0;
+	}
+	/* XPM fallback: the first quoted line holds "w h colors chars". */
+	{
+		FILE *fp = fopen(path, "r");
+		char line[512];
+		int n = 0;
+
+		if (fp == NULL) {
+			return -1;
+		}
+		while (fgets(line, sizeof(line), fp) != NULL && n < 25) {
+			char *q = strchr(line, '"');
+
+			if (q != NULL &&
+			    sscanf(q + 1, "%d %d", out_w, out_h) == 2) {
+				fclose(fp);
+				return 0;
+			}
+			n++;
+		}
+		fclose(fp);
+	}
+	return -1;
+}
+
+/*
+ * Widget auto-sizing, mirroring fvwm3 InitPushButton()/InitItemDraw():
+ *   PushButton, no icon:      h >= font_h + 12, w >= text_w + 16
+ *   PushButton, icon only:    h >= icon_h + 10, w >= icon_w + 10
+ *   PushButton, icon+title:   h >= icon_h + 2*(font_h+10)
+ *   ItemDraw, title only:     h >= font_h + 2,  w >= text_w + 2
+ *   ItemDraw, icon only:      h >= icon_h,      w >= icon_w
+ *   ItemDraw, icon+title:     h = icon_h + font_h + 2
+ */
+static void apply_widget_autosize(struct state *s)
+{
+	struct script *sc = &s->script;
+	int i;
+
+	for (i = 0; i < sc->nwidgets; i++) {
+		struct widget *w = &sc->widgets[i];
+		const char *font = w->font[0] != '\0' ?
+			w->font : s->default_font;
+		const char *title = w->title;
+		int font_h;
+		int icon_w = 0;
+		int icon_h = 0;
+		int has_icon;
+
+		if (w->type != WT_PUSHBUTTON && w->type != WT_ITEMDRAW) {
+			continue;
+		}
+		font_h = font_pixel_height(font);
+		has_icon = w->icon[0] != '\0' &&
+			icon_size(s, w->icon, &icon_w, &icon_h) == 0;
+
+		if (w->type == WT_PUSHBUTTON) {
+			if (!has_icon) {
+				if (w->h < font_h + 12) {
+					w->h = font_h + 12;
+				}
+				if (*title != '\0') {
+					int tw = text_pixel_width(font,
+						title) + 16;
+
+					if (w->w < tw) {
+						w->w = tw;
+					}
+				}
+			} else if (*title == '\0') {
+				if (w->h < icon_h + 10) {
+					w->h = icon_h + 10;
+				}
+				if (w->w < icon_w + 10) {
+					w->w = icon_w + 10;
+				}
+			} else {
+				int tw = text_pixel_width(font, title) + 16;
+				int mw = icon_w + 10 > tw ? icon_w + 10 : tw;
+				int mh = icon_h + 2 * (font_h + 10);
+
+				if (w->w < mw) {
+					w->w = mw;
+				}
+				if (w->h < mh) {
+					w->h = mh;
+				}
+			}
+		} else if (!has_icon) {
+			if (*title != '\0') {
+				int tw = text_pixel_width(font, title) + 2;
+
+				if (w->h < font_h + 2) {
+					w->h = font_h + 2;
+				}
+				if (w->w < tw) {
+					w->w = tw;
+				}
+			}
+		} else if (*title == '\0') {
+			if (w->h < icon_h) {
+				w->h = icon_h;
+			}
+			if (w->w < icon_w) {
+				w->w = icon_w;
+			}
+		} else {
+			int tw = text_pixel_width(font, title) + 2;
+
+			if (w->w < (icon_w > tw ? icon_w : tw)) {
+				w->w = icon_w > tw ? icon_w : tw;
+			}
+			w->h = icon_h + font_h + 2;
+		}
+	}
+}
+
 static void draw_text(cairo_t *cr, int x, int y, int w, int h,
-	const char *text, int align, unsigned long color)
+	const char *text, int align, unsigned long color, const char *font_name)
 {
 	PangoLayout *layout;
 	PangoFontDescription *font;
@@ -797,7 +1082,7 @@ static void draw_text(cairo_t *cr, int x, int y, int w, int h,
 		return;
 	}
 	layout = pango_cairo_create_layout(cr);
-	font = pango_font_description_from_string("sans 11");
+	font = font_description(font_name);
 	pango_layout_set_font_description(layout, font);
 	pango_layout_set_text(layout, text, -1);
 	pango_layout_get_pixel_size(layout, &tw, &th);
@@ -828,6 +1113,8 @@ static void draw_frame(struct state *s, cairo_t *cr)
 		struct widget *w = &sc->widgets[i];
 		const char *label = w->locale_title[0] != '\0' ?
 			w->locale_title : w->title;
+		const char *font = w->font[0] != '\0' ?
+			w->font : s->default_font;
 		int pressed = (sc->pressed_widget == w->id);
 
 		if (w->hidden) {
@@ -839,11 +1126,11 @@ static void draw_frame(struct state *s, cairo_t *cr)
 				cs->bg, cs->hilite, cs->shadow);
 			draw_text(cr, w->x, w->y, w->w, w->h, label,
 				w->align != ALIGN_NONE ? w->align :
-				ALIGN_CENTER, cs->fg);
+				ALIGN_CENTER, cs->fg, font);
 			break;
 		case WT_ITEMDRAW:
 			draw_text(cr, w->x, w->y, w->w, w->h, label,
-				w->align, cs->fg);
+				w->align, cs->fg, font);
 			break;
 		case WT_RECTANGLE:
 			/* Sunken separator: shadow top line, hilite below. */
@@ -2169,6 +2456,7 @@ int main(int argc, char **argv)
 	dump_parse(&s.script);
 
 	module_handshake(&s, script_path);
+	apply_widget_autosize(&s);
 
 	if (wayland_init(&s) < 0) {
 		return 1;

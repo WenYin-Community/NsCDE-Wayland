@@ -1,6 +1,7 @@
 cairo_dep = dependency('cairo')
 pango_dep = dependency('pangocairo')
 gobject_dep = dependency('gobject-2.0')
+gdk_pixbuf_dep = dependency('gdk-pixbuf-2.0')
 
 xdg_shell_gen = [
   gen_wayland_code.process(xdg_shell_xml),
@@ -14,6 +15,7 @@ executable('fvwmscript-wl',
     cairo_dep,
     pango_dep,
     gobject_dep,
+    gdk_pixbuf_dep,
     compat_proto_dep,
   ],
   install : false)
