@@ -18,7 +18,10 @@
 #define _GNU_SOURCE
 
 #include <cairo/cairo.h>
+#include <ctype.h>
 #include <errno.h>
+#include <gdk-pixbuf/gdk-pixbuf.h>
+#include <pango/pangocairo.h>
 #include <fcntl.h>
 #include <linux/memfd.h>
 #include <poll.h>
@@ -33,11 +36,16 @@
 #include <unistd.h>
 #include <wayland-client.h>
 
+#include "actions.h"
 #include "fvwmscript-core.h"
 #include "wlr-layer-shell-unstable-v1-client-protocol.h"
 
 #define PANEL_HEIGHT 79
 #define MAX_APPLETS 4
+#define BUTTON_STEP 48
+#define BUTTON_ICON 32
+#define SUB_ROW 24
+#define SUB_TITLE 24
 #define MAX_THEME_COLORSETS 256
 
 struct theme_colorset {
@@ -96,6 +104,47 @@ struct panel {
 	int default_colorset;
 	char image_path[4096];
 	char default_font[256];
+
+	/* FrontPanel.actions / Subpanels.actions */
+	struct fp_config fp;
+	int fp_loaded;
+	cairo_surface_t *button_icons[FP_MAX_BUTTONS];
+	int button_x[FP_MAX_BUTTONS];
+	int nbutton_icons;
+
+	/* input */
+	struct wl_seat *seat;
+	struct wl_pointer *pointer;
+	struct wl_surface *pointer_surface;
+	double pointer_x;
+	double pointer_y;
+
+	/* subpanel overlay */
+	struct wl_surface *sub_surface;
+	struct wl_subsurface *sub_subsurface;
+	struct wl_buffer *sub_buffer;
+	void *sub_pixels;
+	size_t sub_size;
+	int sub_open;
+	int sub_index;
+	int sub_w;
+	int sub_h;
+	const struct fp_subpanel *sub_panel;
+	struct {
+		int x;
+		int y;
+		int w;
+		int h;
+		int entry;
+	} sub_rects[FP_MAX_ENTRIES];
+	int nsub_rects;
+
+	/* headless interaction hook */
+	int autoclick_ms;
+	int autoclick_btn;
+	int autoclick_entry;
+	int autoclick_done;
+	long autoclick_entry_at;
 
 	int running;
 	int autoexit_ms;
@@ -301,6 +350,149 @@ static void set_nscde_environment(const char *vendor)
 
 /* --- drawing ---------------------------------------------------------- */
 
+static void panel_text(cairo_t *cr, int x, int y, int w, int h,
+	const char *text, unsigned long color, double size)
+{
+	PangoLayout *layout;
+	PangoFontDescription *font;
+	int th;
+
+	if (text == NULL || *text == '\0') {
+		return;
+	}
+	layout = pango_cairo_create_layout(cr);
+	font = pango_font_description_from_string("sans");
+	pango_font_description_set_absolute_size(font, size * PANGO_SCALE);
+	pango_layout_set_font_description(layout, font);
+	pango_layout_set_text(layout, text, -1);
+	pango_layout_set_width(layout, w * PANGO_SCALE);
+	pango_layout_set_ellipsize(layout, PANGO_ELLIPSIZE_END);
+	pango_layout_get_pixel_size(layout, NULL, &th);
+	cairo_set_source_rgb(cr, ((color >> 16) & 0xff) / 255.0,
+		((color >> 8) & 0xff) / 255.0, (color & 0xff) / 255.0);
+	cairo_move_to(cr, x, y + (h - th) / 2.0);
+	pango_cairo_show_layout(cr, layout);
+	pango_font_description_free(font);
+	g_object_unref(layout);
+}
+
+static cairo_surface_t *pixbuf_to_surface(GdkPixbuf *pb, int size)
+{
+	GdkPixbuf *scaled;
+	cairo_surface_t *surface;
+	unsigned char *dst;
+	int dst_stride;
+	int w;
+	int h;
+	int nch;
+	int stride;
+	int x;
+	int y;
+
+	if (pb == NULL) {
+		return NULL;
+	}
+	scaled = gdk_pixbuf_scale_simple(pb, size, size,
+		GDK_INTERP_BILINEAR);
+	if (scaled == NULL) {
+		return NULL;
+	}
+	w = gdk_pixbuf_get_width(scaled);
+	h = gdk_pixbuf_get_height(scaled);
+	nch = gdk_pixbuf_get_n_channels(scaled);
+	stride = gdk_pixbuf_get_rowstride(scaled);
+	surface = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, w, h);
+	dst = cairo_image_surface_get_data(surface);
+	dst_stride = cairo_image_surface_get_stride(surface);
+	{
+		const unsigned char *src = gdk_pixbuf_get_pixels(scaled);
+
+		for (y = 0; y < h; y++) {
+			for (x = 0; x < w; x++) {
+				const unsigned char *sp = src + y * stride +
+					x * nch;
+				unsigned char r = sp[0];
+				unsigned char g = nch >= 3 ? sp[1] : sp[0];
+				unsigned char b = nch >= 3 ? sp[2] : sp[0];
+				unsigned char a = nch == 4 ? sp[3] : 255;
+				unsigned int v = ((unsigned int)a << 24) |
+					((unsigned int)(r * a / 255) << 16) |
+					((unsigned int)(g * a / 255) << 8) |
+					(unsigned int)(b * a / 255);
+
+				*(unsigned int *)(dst + y * dst_stride +
+					x * 4) = v;
+			}
+		}
+	}
+	cairo_surface_mark_dirty(surface);
+	g_object_unref(scaled);
+	return surface;
+}
+
+static void preload_button_icons(struct panel *p)
+{
+	int i;
+
+	for (i = 0; i < p->fp.nbuttons; i++) {
+		struct fp_button *b = &p->fp.buttons[i];
+		cairo_surface_t *surface = NULL;
+		GdkPixbuf *pb;
+		char path[4096];
+
+		p->button_x[i] = 8 + i * BUTTON_STEP;
+		if (b->icon[0] == '\0' || b->is_applet ||
+		    strcmp(b->icon, "__ICON8__") == 0 ||
+		    strcmp(b->icon, "__SPECIAL8__") == 0) {
+			continue;
+		}
+		snprintf(path, sizeof(path), "%s/%s", p->image_path, b->icon);
+		pb = gdk_pixbuf_new_from_file(path, NULL);
+		if (pb == NULL) {
+			log_msg("frontpanel: icon missing %s", path);
+			continue;
+		}
+		surface = pixbuf_to_surface(pb, BUTTON_ICON);
+		g_object_unref(pb);
+		if (surface != NULL) {
+			p->button_icons[i] = surface;
+			p->nbutton_icons++;
+		}
+	}
+	log_msg("frontpanel: %d icon(s) loaded of %d button(s)",
+		p->nbutton_icons, p->fp.nbuttons);
+}
+
+static void draw_buttons(struct panel *p, cairo_t *cr)
+{
+	int i;
+
+	for (i = 0; i < p->fp.nbuttons; i++) {
+		struct fp_button *b = &p->fp.buttons[i];
+		int x = p->button_x[i];
+		int y = (PANEL_HEIGHT - BUTTON_ICON) / 2;
+
+		if (p->button_icons[i] != NULL) {
+			cairo_set_source_surface(cr, p->button_icons[i], x,
+				y);
+			cairo_paint(cr);
+			continue;
+		}
+		/* Placeholder: applet/user slots and missing icons. */
+		cairo_set_source_rgb(cr, 0x66 / 255.0, 0x66 / 255.0,
+			0x66 / 255.0);
+		cairo_rectangle(cr, x + 2, y + 2, BUTTON_ICON - 4,
+			BUTTON_ICON - 4);
+		cairo_fill(cr);
+		cairo_set_source_rgb(cr, 0xd2 / 255.0, 0xd2 / 255.0,
+			0xd3 / 255.0);
+		cairo_rectangle(cr, x + 2, y + 2, BUTTON_ICON - 4, 1);
+		cairo_fill(cr);
+		panel_text(cr, x + 4, y + 2, BUTTON_ICON - 8,
+			BUTTON_ICON - 4, b->name, 0xffffff, 7.0);
+	}
+}
+
 static void draw_panel(struct panel *p)
 {
 	cairo_surface_t *image;
@@ -321,6 +513,9 @@ static void draw_panel(struct panel *p)
 	cairo_set_source_rgb(cr, 0x4f / 255.0, 0x4f / 255.0, 0x50 / 255.0);
 	cairo_rectangle(cr, 0, p->height - 2, p->width, 2);
 	cairo_fill(cr);
+	if (p->fp_loaded) {
+		draw_buttons(p, cr);
+	}
 	cairo_destroy(cr);
 	cairo_surface_flush(image);
 	cairo_surface_destroy(image);
@@ -350,6 +545,207 @@ static void commit_applet(struct applet_slot *slot)
 	wl_surface_attach(slot->surface, slot->buffer, 0, 0);
 	wl_surface_damage_buffer(slot->surface, 0, 0, slot->w, slot->h);
 	wl_surface_commit(slot->surface);
+}
+
+/* --- FrontPanel subpanels --------------------------------------------- */
+
+static int button_subpanel_index(const char *name)
+{
+	const char *p = name;
+
+	while (*p != '\0' && !isdigit((unsigned char)*p)) {
+		p++;
+	}
+	return *p != '\0' ? atoi(p) : -1;
+}
+
+static void exec_frontpanel_command(const char *command)
+{
+	char work[1024];
+	char *p;
+	pid_t pid;
+
+	if (command == NULL) {
+		return;
+	}
+	snprintf(work, sizeof(work), "%s", command);
+	p = work;
+	while (isspace((unsigned char)*p)) {
+		p++;
+	}
+	if (strncasecmp(p, "Exec exec ", 10) == 0) {
+		p += 10;
+	} else if (strncasecmp(p, "Exec ", 5) == 0) {
+		p += 5;
+	}
+	if (*p == '\0') {
+		return;
+	}
+	if (strncasecmp(p, "FVWM", 4) == 0 || p[0] == '$' ||
+	    strncmp(p, "f_", 2) == 0 ||
+	    strncasecmp(p, "SendToModule", 12) == 0 ||
+	    strncasecmp(p, "Popup", 5) == 0 ||
+	    strncasecmp(p, "Swallow", 7) == 0 ||
+	    strstr(p, "$[") != NULL) {
+		log_msg("frontpanel: command deferred (no fvwm): %.100s", p);
+		return;
+	}
+	log_msg("frontpanel: exec: %.100s", p);
+	pid = fork();
+	if (pid == 0) {
+		execl("/bin/sh", "sh", "-c", p, (char *)NULL);
+		_exit(127);
+	}
+}
+
+static void close_subpanel(struct panel *p)
+{
+	if (p->sub_subsurface != NULL) {
+		wl_subsurface_destroy(p->sub_subsurface);
+		p->sub_subsurface = NULL;
+	}
+	if (p->sub_surface != NULL) {
+		wl_surface_destroy(p->sub_surface);
+		p->sub_surface = NULL;
+	}
+	if (p->sub_buffer != NULL) {
+		wl_buffer_destroy(p->sub_buffer);
+		p->sub_buffer = NULL;
+	}
+	if (p->sub_pixels != NULL) {
+		munmap(p->sub_pixels, p->sub_size);
+		p->sub_pixels = NULL;
+	}
+	p->sub_open = 0;
+	p->sub_panel = NULL;
+	p->nsub_rects = 0;
+}
+
+static void render_subpanel(struct panel *p)
+{
+	cairo_surface_t *image;
+	cairo_t *cr;
+	int stride = p->sub_w * 4;
+	int i;
+
+	if (p->sub_panel == NULL || p->sub_pixels == NULL) {
+		return;
+	}
+	image = cairo_image_surface_create_for_data(p->sub_pixels,
+		CAIRO_FORMAT_ARGB32, p->sub_w, p->sub_h, stride);
+	cr = cairo_create(image);
+	cairo_set_source_rgb(cr, 0x99 / 255.0, 0x99 / 255.0, 0x99 / 255.0);
+	cairo_rectangle(cr, 0, 0, p->sub_w, p->sub_h);
+	cairo_fill(cr);
+	cairo_set_source_rgb(cr, 0xd2 / 255.0, 0xd2 / 255.0, 0xd3 / 255.0);
+	cairo_rectangle(cr, 0, 0, p->sub_w, 2);
+	cairo_fill(cr);
+	cairo_set_source_rgb(cr, 0x4f / 255.0, 0x4f / 255.0, 0x50 / 255.0);
+	cairo_rectangle(cr, 0, p->sub_h - 2, p->sub_w, 2);
+	cairo_fill(cr);
+	panel_text(cr, 8, 2, p->sub_w - 16, SUB_TITLE - 2,
+		p->sub_panel->name, 0x000000, 10.0);
+	p->nsub_rects = 0;
+	for (i = 0; i < p->sub_panel->nentries; i++) {
+		const struct fp_entry *e = &p->sub_panel->entries[i];
+		int y = SUB_TITLE + 4 + i * SUB_ROW;
+
+		if (y + SUB_ROW > p->sub_h - 4 ||
+		    p->nsub_rects >= FP_MAX_ENTRIES) {
+			break;
+		}
+		cairo_set_source_rgb(cr, 0x88 / 255.0, 0x88 / 255.0,
+			0x88 / 255.0);
+		cairo_rectangle(cr, 4, y + SUB_ROW - 1, p->sub_w - 8, 1);
+		cairo_fill(cr);
+		panel_text(cr, 10, y, p->sub_w - 20, SUB_ROW, e->title,
+			0x000000, 9.0);
+		p->sub_rects[p->nsub_rects].x = 0;
+		p->sub_rects[p->nsub_rects].y = y;
+		p->sub_rects[p->nsub_rects].w = p->sub_w;
+		p->sub_rects[p->nsub_rects].h = SUB_ROW;
+		p->sub_rects[p->nsub_rects].entry = i;
+		p->nsub_rects++;
+	}
+	cairo_destroy(cr);
+	cairo_surface_flush(image);
+	cairo_surface_destroy(image);
+}
+
+static void open_subpanel(struct panel *p, int index)
+{
+	const struct fp_subpanel *sp = fp_subpanel_by_index(&p->fp, index);
+	int x = 8;
+	int i;
+
+	if (!p->fp_loaded || sp == NULL) {
+		log_msg("frontpanel: no subpanel S%d", index);
+		return;
+	}
+	if (p->compositor == NULL || p->subcompositor == NULL ||
+	    p->shm == NULL || p->panel_surface == NULL) {
+		return;
+	}
+	close_subpanel(p);
+	p->sub_panel = sp;
+	p->sub_w = sp->width;
+	if (p->sub_w < 140) {
+		p->sub_w = 140;
+	}
+	if (p->sub_w > p->width) {
+		p->sub_w = p->width;
+	}
+	p->sub_h = SUB_TITLE + (sp->nentries > 0 ? sp->nentries : 1) *
+		SUB_ROW + 8;
+	if (p->sub_h > 620) {
+		p->sub_h = 620;
+	}
+	for (i = 0; i < p->fp.nbuttons; i++) {
+		if (button_subpanel_index(p->fp.buttons[i].name) == index) {
+			x = p->button_x[i];
+			break;
+		}
+	}
+	if (x + p->sub_w > p->width) {
+		x = p->width - p->sub_w;
+	}
+	if (x < 0) {
+		x = 0;
+	}
+	p->sub_surface = wl_compositor_create_surface(p->compositor);
+	p->sub_subsurface = wl_subcompositor_get_subsurface(
+		p->subcompositor, p->sub_surface, p->panel_surface);
+	wl_subsurface_set_position(p->sub_subsurface, x, -p->sub_h + 2);
+	wl_subsurface_set_desync(p->sub_subsurface);
+	p->sub_buffer = make_buffer(p, p->sub_w, p->sub_h,
+		&p->sub_pixels, &p->sub_size);
+	if (p->sub_buffer == NULL) {
+		log_msg("frontpanel: cannot allocate subpanel buffer");
+		close_subpanel(p);
+		return;
+	}
+	render_subpanel(p);
+	wl_surface_attach(p->sub_surface, p->sub_buffer, 0, 0);
+	wl_surface_damage_buffer(p->sub_surface, 0, 0, p->sub_w, p->sub_h);
+	wl_surface_commit(p->sub_surface);
+	wl_surface_commit(p->panel_surface);
+	p->sub_open = 1;
+	log_msg("frontpanel: subpanel S%d '%s' at %d,-%d size %dx%d "
+		"(%d entries)", index, sp->name, x, p->sub_h - 2, p->sub_w,
+		p->sub_h, sp->nentries);
+}
+
+static void click_sub_entry(struct panel *p, int entry)
+{
+	const struct fp_subpanel *sp = p->sub_panel;
+
+	if (!p->sub_open || sp == NULL || entry < 0 || entry >= sp->nentries) {
+		return;
+	}
+	log_msg("frontpanel: entry %d '%s': %.80s", entry,
+		sp->entries[entry].title, sp->entries[entry].command);
+	exec_frontpanel_command(sp->entries[entry].command);
+	close_subpanel(p);
 }
 
 /* --- wayland listeners ------------------------------------------------ */
@@ -384,6 +780,183 @@ static const struct zwlr_layer_surface_v1_listener layer_listener = {
 	.closed = layer_closed,
 };
 
+static void handle_click(struct panel *p, struct wl_surface *surface,
+	double x, double y)
+{
+	int i;
+
+	if (p->sub_open && surface == p->sub_surface) {
+		for (i = 0; i < p->nsub_rects; i++) {
+			if (x >= p->sub_rects[i].x &&
+			    x < p->sub_rects[i].x + p->sub_rects[i].w &&
+			    y >= p->sub_rects[i].y &&
+			    y < p->sub_rects[i].y + p->sub_rects[i].h) {
+				click_sub_entry(p, p->sub_rects[i].entry);
+				return;
+			}
+		}
+		return;
+	}
+	if (surface != p->panel_surface || !p->fp_loaded) {
+		return;
+	}
+	for (i = 0; i < p->fp.nbuttons; i++) {
+		int bx = p->button_x[i];
+		int y0 = (PANEL_HEIGHT - BUTTON_ICON) / 2;
+
+		if (x >= bx && x < bx + BUTTON_STEP && y >= y0 &&
+		    y < y0 + BUTTON_ICON) {
+			int index = button_subpanel_index(
+				p->fp.buttons[i].name);
+
+			log_msg("frontpanel: click '%s' -> S%d",
+				p->fp.buttons[i].name, index);
+			if (p->sub_open && p->sub_index == index) {
+				close_subpanel(p);
+			} else if (index > 0) {
+				p->sub_index = index;
+				open_subpanel(p, index);
+			}
+			return;
+		}
+	}
+	if (p->sub_open) {
+		close_subpanel(p);
+	}
+}
+
+static void pointer_enter(void *data, struct wl_pointer *pointer,
+	uint32_t serial, struct wl_surface *surface, wl_fixed_t sx,
+	wl_fixed_t sy)
+{
+	struct panel *p = data;
+
+	(void)pointer;
+	(void)serial;
+	p->pointer_surface = surface;
+	p->pointer_x = wl_fixed_to_double(sx);
+	p->pointer_y = wl_fixed_to_double(sy);
+}
+
+static void pointer_leave(void *data, struct wl_pointer *pointer,
+	uint32_t serial, struct wl_surface *surface)
+{
+	struct panel *p = data;
+
+	(void)pointer;
+	(void)serial;
+	(void)surface;
+	p->pointer_surface = NULL;
+}
+
+static void pointer_motion(void *data, struct wl_pointer *pointer,
+	uint32_t time, wl_fixed_t sx, wl_fixed_t sy)
+{
+	struct panel *p = data;
+
+	(void)pointer;
+	(void)time;
+	p->pointer_x = wl_fixed_to_double(sx);
+	p->pointer_y = wl_fixed_to_double(sy);
+}
+
+static void pointer_button(void *data, struct wl_pointer *pointer,
+	uint32_t serial, uint32_t time, uint32_t button,
+	uint32_t button_state)
+{
+	struct panel *p = data;
+
+	(void)pointer;
+	(void)serial;
+	(void)time;
+	if (button != 0x110 || /* BTN_LEFT */
+	    button_state != WL_POINTER_BUTTON_STATE_PRESSED) {
+		return;
+	}
+	handle_click(p, p->pointer_surface, p->pointer_x, p->pointer_y);
+}
+
+static void pointer_axis(void *data, struct wl_pointer *pointer,
+	uint32_t time, uint32_t axis, wl_fixed_t value)
+{
+	(void)data;
+	(void)pointer;
+	(void)time;
+	(void)axis;
+	(void)value;
+}
+
+static void pointer_frame(void *data, struct wl_pointer *pointer)
+{
+	(void)data;
+	(void)pointer;
+}
+
+static void pointer_axis_source(void *data, struct wl_pointer *pointer,
+	uint32_t source)
+{
+	(void)data;
+	(void)pointer;
+	(void)source;
+}
+
+static void pointer_axis_stop(void *data, struct wl_pointer *pointer,
+	uint32_t time, uint32_t axis)
+{
+	(void)data;
+	(void)pointer;
+	(void)time;
+	(void)axis;
+}
+
+static void pointer_axis_discrete(void *data, struct wl_pointer *pointer,
+	uint32_t axis, int32_t discrete)
+{
+	(void)data;
+	(void)pointer;
+	(void)axis;
+	(void)discrete;
+}
+
+static const struct wl_pointer_listener pointer_listener = {
+	.enter = pointer_enter,
+	.leave = pointer_leave,
+	.motion = pointer_motion,
+	.button = pointer_button,
+	.axis = pointer_axis,
+	.frame = pointer_frame,
+	.axis_source = pointer_axis_source,
+	.axis_stop = pointer_axis_stop,
+	.axis_discrete = pointer_axis_discrete,
+};
+
+static void seat_capabilities(void *data, struct wl_seat *seat,
+	uint32_t caps)
+{
+	struct panel *p = data;
+
+	if ((caps & WL_SEAT_CAPABILITY_POINTER) && p->pointer == NULL) {
+		p->pointer = wl_seat_get_pointer(seat);
+		wl_pointer_add_listener(p->pointer, &pointer_listener, p);
+	} else if (!(caps & WL_SEAT_CAPABILITY_POINTER) &&
+	    p->pointer != NULL) {
+		wl_pointer_destroy(p->pointer);
+		p->pointer = NULL;
+	}
+}
+
+static void seat_name(void *data, struct wl_seat *seat, const char *name)
+{
+	(void)data;
+	(void)seat;
+	(void)name;
+}
+
+static const struct wl_seat_listener seat_listener = {
+	.capabilities = seat_capabilities,
+	.name = seat_name,
+};
+
 static void registry_global(void *data, struct wl_registry *registry,
 	uint32_t name, const char *interface, uint32_t version)
 {
@@ -397,6 +970,10 @@ static void registry_global(void *data, struct wl_registry *registry,
 			&wl_subcompositor_interface, 1);
 	} else if (strcmp(interface, wl_shm_interface.name) == 0) {
 		p->shm = wl_registry_bind(registry, name, &wl_shm_interface, 1);
+	} else if (strcmp(interface, wl_seat_interface.name) == 0) {
+		p->seat = wl_registry_bind(registry, name,
+			&wl_seat_interface, 7);
+		wl_seat_add_listener(p->seat, &seat_listener, p);
 	} else if (strcmp(interface,
 	    zwlr_layer_shell_v1_interface.name) == 0) {
 		p->layer_shell = wl_registry_bind(registry, name,
@@ -431,6 +1008,8 @@ int main(int argc, char **argv)
 {
 	struct panel p;
 	const char *vendor = NULL;
+	const char *frontpanel_path = NULL;
+	const char *subpanels_path = NULL;
 	struct pollfd pfd;
 	int i;
 
@@ -478,14 +1057,26 @@ int main(int argc, char **argv)
 		    i + 1 < argc && p.napplets > 0) {
 			p.applets[p.napplets - 1].h = atoi(argv[++i]);
 			p.applets[p.napplets - 1].explicit_h = 1;
+		} else if (strcmp(argv[i], "--frontpanel") == 0 &&
+		    i + 1 < argc) {
+			frontpanel_path = argv[++i];
+		} else if (strcmp(argv[i], "--subpanels") == 0 &&
+		    i + 1 < argc) {
+			subpanels_path = argv[++i];
 		}
 	}
 	{
 		const char *exit_ms = getenv("NSCDE_PANEL_AUTOEXIT_MS");
+		const char *ac_ms = getenv("NSCDE_PANEL_AUTOCLICK_MS");
+		const char *ac_btn = getenv("NSCDE_PANEL_AUTOCLICK_BTN");
+		const char *ac_entry = getenv("NSCDE_PANEL_AUTOCLICK_ENTRY");
 
 		if (exit_ms != NULL) {
 			p.autoexit_ms = atoi(exit_ms);
 		}
+		p.autoclick_ms = ac_ms != NULL ? atoi(ac_ms) : 900;
+		p.autoclick_btn = ac_btn != NULL ? atoi(ac_btn) : -1;
+		p.autoclick_entry = ac_entry != NULL ? atoi(ac_entry) : -1;
 	}
 	if (vendor == NULL) {
 		vendor = getenv("NSCDE_VENDOR");
@@ -495,6 +1086,30 @@ int main(int argc, char **argv)
 	}
 	set_nscde_environment(vendor);
 	load_theme(&p, vendor);
+
+	if (frontpanel_path != NULL) {
+		char sub_default[4096];
+
+		if (subpanels_path == NULL) {
+			char *slash;
+
+			snprintf(sub_default, sizeof(sub_default), "%s",
+				frontpanel_path);
+			slash = strrchr(sub_default, '/');
+			if (slash != NULL) {
+				snprintf(slash + 1,
+					sizeof(sub_default) -
+					(size_t)(slash + 1 - sub_default),
+					"Subpanels.actions");
+				subpanels_path = sub_default;
+			}
+		}
+		fp_config_load(&p.fp, frontpanel_path, subpanels_path);
+		p.fp_loaded = 1;
+		log_msg("frontpanel: %d button(s), %d subpanel(s)",
+			p.fp.nbuttons, p.fp.nsubpanels);
+		preload_button_icons(&p);
+	}
 
 	/* Build the runtime before touching Wayland: Init can fork helpers
 	 * (getfont/date/getla1) and may quit (WSM without arguments). */
@@ -625,6 +1240,26 @@ int main(int argc, char **argv)
 			}
 		}
 		now = now_ms();
+		if (p.fp_loaded && !p.autoclick_done &&
+		    p.autoclick_btn > 0 &&
+		    now - p.started_ms >= p.autoclick_ms) {
+			log_msg("frontpanel: autoclick button %d",
+				p.autoclick_btn);
+			p.autoclick_done = 1;
+			p.sub_index = p.autoclick_btn;
+			open_subpanel(&p, p.autoclick_btn);
+			if (p.sub_open) {
+				p.autoclick_entry_at = now + 400;
+			}
+		}
+		if (p.sub_open && p.autoclick_entry >= 0 &&
+		    p.autoclick_entry_at > 0 && now >= p.autoclick_entry_at) {
+			int entry = p.autoclick_entry;
+
+			p.autoclick_entry = -1;
+			p.autoclick_entry_at = 0;
+			click_sub_entry(&p, entry);
+		}
 		for (i = 0; i < p.napplets; i++) {
 			if (fvwm_applet_tick(p.applets[i].core, now)) {
 				draw_applet(&p, &p.applets[i]);

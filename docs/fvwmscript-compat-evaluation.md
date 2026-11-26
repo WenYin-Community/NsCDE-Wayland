@@ -769,3 +769,18 @@ labwc 源码并做 Phase 0 复测，**根因已定位：旧 `rc.xml.in` 把 `<de
   模块每秒上报 `InfoStoreAdd p4.desk=0`；wsprobe 激活索引 2 后 compatd
   记录 `active desk 2 of 4`、模块收到 `desktop change packet`、下一 tick
   `$[desk.n]` 展开为 2。`make test-compat` 扩至 **26 项全绿**。
+- ✅ **P4-2（2026-11-26）**：**FrontPanel.actions + 20 个子面板**。差距
+  分析见 `docs/phase4-frontpanel-gap-analysis.md`——FrontPanel 实为
+  FvwmButtons（`FrontPanel.actions` 24 按钮、`Subpanels.actions`
+  S1..S20），非 FvwmScript。新增 `compat/panel/actions.[ch]` 解析两文件
+  （引号感知逗号字段、按钮去重保留左键定义、ENTRY 全字段）；paneld
+  新增 `--frontpanel/--subpanels`：48px 图标按钮条（gdk-pixbuf 加载
+  19/24 图标，其余占位）、wl_seat/wl_pointer 真实点击、子面板
+  subsurface 浮层（标题+条目文字，位于面板上方）、条目命令执行
+  （`Exec`/裸命令 `sh -c`；FVWM 函数/`SendToModule`/`$[...]` 记录降级）。
+  测试钩子 `NSCDE_PANEL_AUTOCLICK_MS/_BTN/_ENTRY`。验收
+  `compat/test/p4-2-frontpanel.sh`：真实文件 **24 按钮/20 子面板/19
+  图标**，自动点击 Btn9 打开 S9（12 条目）；截图按钮彩色像素 15421、
+  子面板深色文本 992；临时 actions 的条目 `touch marker` 执行成功。
+  `make test-compat` 扩至 **27 项全绿**。残余（文档 FP-8/FP-11）：
+  FvwmButtons 容器几何与条目图标未做。

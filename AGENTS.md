@@ -32,7 +32,9 @@
 - `compat/panel/`：`nscde-paneld`，FrontPanel 宿主——wlr-layer-shell
   底板（79px exclusive zone）+ 同客户端 `wl_subsurface` 嵌入；链接共享
   运行时，可加载多个真实 applet（MonthDayApplet/FpLite/WSM 已验证），
-  读取 `Colorset.fvwmconf` 并注入 NSCDE 环境；
+  读取 `Colorset.fvwmconf` 并注入 NSCDE 环境；`actions.c` 解析
+  FrontPanel.actions（24 按钮）与 Subpanels.actions（20 组），渲染
+  图标按钮条、点击打开子面板并执行条目命令（Phase 4 P4-2）；
 - `compat/proto/`：fvwm3 模块协议库（字节级兼容，双向 framing 不同：
   模块→fvwm 为文本帧，fvwm→模块为数据包）；
 - `compat/tools/wsprobe.c`：ext-workspace-v1 C 客户端（事件桥首块代码）；
@@ -61,7 +63,7 @@
 ```sh
 make                                      # 模板替换 → build/
 make compat                               # 兼容层：meson + ninja
-make test-compat                          # 全量验收（26 项，headless labwc）
+make test-compat                          # 全量验收（27 项，headless labwc）
 make install DESTDIR=/tmp/nscde-stage     # 分阶段安装
 ```
 
@@ -131,6 +133,9 @@ build/install/uninstall 三个目标。
   真实 ExecDialog 的差距定位（ED-1..ED-10：CheckBox/Value 属性/Add
   等算术函数/单行 If/`$[...]` 展开/ChangeMinValue/GetTitle locale 语义/
   Key 多 token/用户函数降级）与 P1-15..P1-18 实现清单、ExecDialog 验收标准。
+- **`docs/phase4-frontpanel-gap-analysis.md`：Phase 4 P4-2 产出**——
+  FrontPanel 真实语法（FvwmButtons：24 按钮/20 子面板）、FP-1..FP-12
+  差距与实现清单、验收标准。
 - **`docs/phase2-parser-plan.md`：Phase 2 第一步产出**——script.y/scanner.l
   构建接入方案：头文件/Feature 宏裁剪、10 个外部符号清单、stub config.h、
   预生成解析器优先 + 可选 bison/flex 重生成、执行引擎 Bloc 迁移三步法；

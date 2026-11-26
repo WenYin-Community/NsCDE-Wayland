@@ -8,7 +8,7 @@ layer_shell_gen = [
 ]
 
 executable('nscde-paneld',
-  ['paneld.c'] + layer_shell_gen,
+  ['paneld.c', 'actions.c'] + layer_shell_gen,
   dependencies : [
     wayland_dep,
     dependency('cairo'),
