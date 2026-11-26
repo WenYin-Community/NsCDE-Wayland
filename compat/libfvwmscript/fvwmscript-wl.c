@@ -43,6 +43,8 @@
 #define MAX_CASES 8
 #define MAX_CASE_COMMANDS 8
 #define COMMAND_MAX 1024
+#define MAX_VARS 64
+#define MAX_TABARGS 16
 
 struct colorset {
 	int defined;
@@ -100,21 +102,33 @@ struct widget {
 	int align;
 	int no_relief_string;
 	int no_focus;
+	int hidden;
 	struct event_case cases[MAX_CASES];
 	int ncases;
 };
 
+struct script_var {
+	char name[64];
+	char value[1024];
+};
+
 struct script {
 	char title[256];
+	char window_title[256]; /* runtime override (ChangeWindowTitle) */
 	int width;
 	int height;
 	int colorset;
 	struct widget widgets[MAX_WIDGETS];
 	int nwidgets;
-	int init_statements;
+	char **init_lines; /* Init block statements (outer Begin/End stripped) */
+	int ninit_lines;
+	int cap_init_lines;
 	int use_gettext;
 	int unknown_lines;
 	int pressed_widget; /* widget id, -1 = none */
+	struct script_var vars[MAX_VARS];
+	int nvars;
+	char *tabarg[MAX_TABARGS]; /* script arguments, 1-based like FvwmScript */
 };
 
 struct state {
@@ -156,6 +170,10 @@ struct state {
 	int autotrigger_ms;
 	long started_ms;
 };
+
+/* Evaluator entry points used by both the Init interpreter and the
+ * event dispatcher (definitions live in the Init execution section). */
+static char *eval_expr(struct state *s, const char *expr);
 
 /* --- small utilities -------------------------------------------------- */
 
@@ -348,6 +366,18 @@ static void add_case_command(struct event_case *c, const char *command)
 	c->ncommands++;
 }
 
+static void add_init_line(struct script *sc, const char *line)
+{
+	if (sc->ninit_lines >= sc->cap_init_lines) {
+		int cap = sc->cap_init_lines == 0 ? 32 : sc->cap_init_lines * 2;
+
+		sc->init_lines = realloc(sc->init_lines,
+			(size_t)cap * sizeof(char *));
+		sc->cap_init_lines = cap;
+	}
+	sc->init_lines[sc->ninit_lines++] = strdup(line);
+}
+
 static void parse_widget_flags(struct widget *w, char *args)
 {
 	char *token;
@@ -479,16 +509,20 @@ static void parse_script(const char *path, struct script *sc)
 			break;
 		case SEC_INIT:
 			if (strcasecmp(p, "Begin") == 0) {
+				if (init_depth > 0) {
+					add_init_line(sc, p);
+				}
 				init_depth++;
 			} else if (strcasecmp(p, "End") == 0) {
-				if (init_depth > 0) {
+				if (init_depth > 1) {
 					init_depth--;
-				}
-				if (init_depth == 0) {
+					add_init_line(sc, p);
+				} else if (init_depth == 1) {
+					init_depth = 0;
 					sec = SEC_TOP;
 				}
 			} else {
-				sc->init_statements++;
+				add_init_line(sc, p);
 			}
 			break;
 		case SEC_PROPS:
@@ -644,9 +678,9 @@ static void dump_parse(const struct script *sc)
 		}
 	}
 	log_msg("dump: title='%s' size=%dx%d colorset=%d gettext=%d "
-		"init_statements=%d unknown_lines=%d",
+		"init_lines=%d unknown_lines=%d",
 		sc->title, sc->width, sc->height, sc->colorset,
-		sc->use_gettext, sc->init_statements, sc->unknown_lines);
+		sc->use_gettext, sc->ninit_lines, sc->unknown_lines);
 	log_msg("dump: widgets=%d ItemDraw=%d PushButton=%d Rectangle=%d "
 		"other=%d event_commands=%d",
 		sc->nwidgets, counts[WT_ITEMDRAW], counts[WT_PUSHBUTTON],
@@ -796,6 +830,9 @@ static void draw_frame(struct state *s, cairo_t *cr)
 			w->locale_title : w->title;
 		int pressed = (sc->pressed_widget == w->id);
 
+		if (w->hidden) {
+			continue;
+		}
 		switch (w->type) {
 		case WT_PUSHBUTTON:
 			draw_bevel(cr, w->x, w->y, w->w, w->h, pressed,
@@ -915,17 +952,777 @@ static void send_case_commands(struct state *s, struct widget *w, int signal)
 	}
 	for (i = 0; i < c->ncommands; i++) {
 		const char *command = c->commands[i];
+		char *resolved;
+		char *send = (char *)command;
 
 		if (*command == '$') {
-			log_msg("widget %d signal %d: variable command "
-				"pending P1-2: %s", w->id, signal, command);
-			continue;
+			resolved = eval_expr(s, command);
+			send = resolved;
+			if (resolved == NULL || *resolved == '\0') {
+				log_msg("widget %d signal %d: empty "
+					"variable command %s", w->id, signal,
+					command);
+				free(resolved);
+				continue;
+			}
 		}
-		log_msg("widget %d signal %d -> %s", w->id, signal, command);
-		if (compat_send_text(s->to_fvwm, command,
+		log_msg("widget %d signal %d -> %s", w->id, signal, send);
+		if (compat_send_text(s->to_fvwm, send,
 		    s->window_context) < 0) {
 			log_msg("cannot write to compatd");
 		}
+		if (send != command) {
+			free(send);
+		}
+	}
+}
+
+/* --- Init execution: variables and expressions (P1-2) ---------------- */
+
+static char *str_ndup(const char *s, size_t n)
+{
+	char *out = malloc(n + 1);
+
+	if (out == NULL) {
+		return NULL;
+	}
+	memcpy(out, s, n);
+	out[n] = '\0';
+	return out;
+}
+
+static void append_piece(char **buf, size_t *len, size_t *cap, const char *piece)
+{
+	size_t n = strlen(piece);
+	size_t need = *len + n + 1;
+
+	if (need > *cap) {
+		size_t newcap = *cap;
+		char *grown;
+
+		while (newcap < need) {
+			newcap *= 2;
+		}
+		grown = realloc(*buf, newcap);
+		if (grown == NULL) {
+			return;
+		}
+		*buf = grown;
+		*cap = newcap;
+	}
+	memcpy(*buf + *len, piece, n);
+	*len += n;
+	(*buf)[*len] = '\0';
+}
+
+static const char *script_var_get(struct script *sc, const char *name)
+{
+	int i;
+
+	for (i = 0; i < sc->nvars; i++) {
+		if (strcmp(sc->vars[i].name, name) == 0) {
+			return sc->vars[i].value;
+		}
+	}
+	return "";
+}
+
+static void script_var_set(struct script *sc, const char *name,
+	const char *value)
+{
+	int i;
+
+	for (i = 0; i < sc->nvars; i++) {
+		if (strcmp(sc->vars[i].name, name) == 0) {
+			snprintf(sc->vars[i].value, sizeof(sc->vars[i].value),
+				"%s", value);
+			return;
+		}
+	}
+	if (sc->nvars >= MAX_VARS) {
+		log_msg("variable table full, dropping $%s", name);
+		return;
+	}
+	snprintf(sc->vars[sc->nvars].name, sizeof(sc->vars[0].name), "%s",
+		name);
+	snprintf(sc->vars[sc->nvars].value, sizeof(sc->vars[0].value), "%s",
+		value);
+	sc->nvars++;
+}
+
+/* Split top-level tokens, honouring {} and "" and nested (). */
+static int split_args(const char *p, char **args, int max)
+{
+	int n = 0;
+
+	while (*p != '\0' && n < max) {
+		const char *start;
+		int brace = 0;
+		int quote = 0;
+		int paren = 0;
+
+		while (isspace((unsigned char)*p)) {
+			p++;
+		}
+		if (*p == '\0') {
+			break;
+		}
+		start = p;
+		while (*p != '\0') {
+			if (*p == '{' && !quote) {
+				brace = 1;
+			} else if (*p == '}' && !quote) {
+				brace = 0;
+			} else if (*p == '"' && !brace) {
+				quote = !quote;
+			} else if (!brace && !quote) {
+				if (*p == '(') {
+					paren++;
+				} else if (*p == ')' && paren > 0) {
+					paren--;
+				} else if (isspace((unsigned char)*p) &&
+				    paren == 0) {
+					break;
+				}
+			}
+			p++;
+		}
+		args[n++] = str_ndup(start, (size_t)(p - start));
+	}
+	return n;
+}
+
+/* GetOutput: line is 1-based; col -1 = whole line, else 1-based word. */
+static char *get_output(const char *cmd, int line, int col)
+{
+	FILE *f;
+	char buf[32000];
+	size_t n;
+	const char *p;
+	const char *end;
+	int current;
+
+	f = popen(cmd, "r");
+	if (f == NULL) {
+		log_msg("GetOutput: cannot run: %s", cmd);
+		return strdup("");
+	}
+	n = fread(buf, 1, sizeof(buf) - 1, f);
+	pclose(f);
+	buf[n] = '\0';
+
+	if (line < 1) {
+		line = 1;
+	}
+	p = buf;
+	current = 1;
+	while (current < line && *p != '\0') {
+		if (*p == '\n') {
+			current++;
+		}
+		p++;
+	}
+	end = strchr(p, '\n');
+	if (end == NULL) {
+		end = p + strlen(p);
+	}
+	{
+		int w = 1;
+		const char *q = p;
+
+		if (col == -1) {
+			char *s = str_ndup(p, (size_t)(end - p));
+
+			/* strip a trailing \r left by some tools */
+			size_t sl = strlen(s);
+
+			if (sl > 0 && s[sl - 1] == '\r') {
+				s[sl - 1] = '\0';
+			}
+			return s;
+		}
+		while (q < end && w < col) {
+			while (q < end && !isspace((unsigned char)*q)) {
+				q++;
+			}
+			while (q < end && isspace((unsigned char)*q)) {
+				q++;
+			}
+			w++;
+		}
+		{
+			const char *ws = q;
+
+			while (q < end && !isspace((unsigned char)*q)) {
+				q++;
+			}
+			return str_ndup(ws, (size_t)(q - ws));
+		}
+	}
+}
+
+static char *eval_expr(struct state *s, const char *expr);
+static char *eval_function(struct state *s, const char *inner);
+
+static char *eval_function(struct state *s, const char *inner)
+{
+	char name[64];
+	const char *p = inner;
+	size_t n = 0;
+	char *args[8];
+	int nargs;
+	char *result = NULL;
+	int i;
+
+	while (*p != '\0' && !isspace((unsigned char)*p) &&
+	    n < sizeof(name) - 1) {
+		name[n++] = *p++;
+	}
+	name[n] = '\0';
+	nargs = split_args(p, args, 8);
+
+	if (strcasecmp(name, "GetScriptArgument") == 0 && nargs >= 1) {
+		char *idx_s = eval_expr(s, args[0]);
+		int idx = atoi(idx_s);
+
+		free(idx_s);
+		if (idx >= 0 && idx < MAX_TABARGS &&
+		    s->script.tabarg[idx] != NULL) {
+			result = strdup(s->script.tabarg[idx]);
+		} else {
+			result = strdup("");
+		}
+	} else if (strcasecmp(name, "GetOutput") == 0 && nargs >= 3) {
+		char *cmd = eval_expr(s, args[0]);
+		char *line_s = eval_expr(s, args[1]);
+		char *col_s = eval_expr(s, args[2]);
+
+		result = get_output(cmd, atoi(line_s), atoi(col_s));
+		free(cmd);
+		free(line_s);
+		free(col_s);
+	} else {
+		log_msg("unsupported function: %s", name);
+		result = strdup("");
+	}
+	for (i = 0; i < nargs; i++) {
+		free(args[i]);
+	}
+	return result != NULL ? result : strdup("");
+}
+
+static char *eval_expr(struct state *s, const char *expr)
+{
+	size_t cap = 128;
+	size_t len = 0;
+	char *out = malloc(cap);
+	const char *p = expr;
+
+	if (out == NULL) {
+		return NULL;
+	}
+	out[0] = '\0';
+	while (*p != '\0') {
+		if (isspace((unsigned char)*p)) {
+			p++;
+			continue;
+		}
+		if (*p == '{') {
+			const char *close = strchr(p + 1, '}');
+
+			if (close == NULL) {
+				append_piece(&out, &len, &cap, p + 1);
+				break;
+			}
+			{
+				char *tmp = str_ndup(p + 1,
+					(size_t)(close - p - 1));
+
+				append_piece(&out, &len, &cap, tmp);
+				free(tmp);
+			}
+			p = close + 1;
+			continue;
+		}
+		if (*p == '"') {
+			const char *close = strchr(p + 1, '"');
+
+			if (close == NULL) {
+				append_piece(&out, &len, &cap, p + 1);
+				break;
+			}
+			{
+				char *tmp = str_ndup(p + 1,
+					(size_t)(close - p - 1));
+
+				append_piece(&out, &len, &cap, tmp);
+				free(tmp);
+			}
+			p = close + 1;
+			continue;
+		}
+		if (*p == '$') {
+			char name[128];
+			size_t vn = 0;
+
+			p++;
+			while (*p != '\0' &&
+			    (isalnum((unsigned char)*p) || *p == '_' ||
+			    *p == '.')) {
+				if (vn < sizeof(name) - 1) {
+					name[vn++] = *p;
+				}
+				p++;
+			}
+			name[vn] = '\0';
+			append_piece(&out, &len, &cap,
+				script_var_get(&s->script, name));
+			continue;
+		}
+		if (*p == '(') {
+			int depth = 1;
+			int brace = 0;
+			int quote = 0;
+			const char *q = p + 1;
+
+			while (*q != '\0' && depth > 0) {
+				if (*q == '{' && !quote) {
+					brace = 1;
+				} else if (*q == '}' && !quote) {
+					brace = 0;
+				} else if (*q == '"' && !brace) {
+					quote = !quote;
+				} else if (!brace && !quote) {
+					if (*q == '(') {
+						depth++;
+					} else if (*q == ')') {
+						depth--;
+					}
+				}
+				if (depth > 0) {
+					q++;
+				}
+			}
+			{
+				char *inner = str_ndup(p + 1,
+					(size_t)(q - p - 1));
+				char *value = eval_function(s, inner);
+
+				append_piece(&out, &len, &cap, value);
+				free(inner);
+				free(value);
+			}
+			p = (*q == ')') ? q + 1 : q;
+			continue;
+		}
+		{
+			const char *start = p;
+
+			while (*p != '\0' && !isspace((unsigned char)*p) &&
+			    *p != '{' && *p != '"' && *p != '$' &&
+			    *p != '(' && *p != '}') {
+				p++;
+			}
+			if (p == start) {
+				p++;
+				continue;
+			}
+			{
+				char *tmp = str_ndup(start,
+					(size_t)(p - start));
+
+				append_piece(&out, &len, &cap, tmp);
+				free(tmp);
+			}
+		}
+	}
+	return out;
+}
+
+static int eval_int(struct state *s, const char *expr)
+{
+	char *value = eval_expr(s, expr);
+	int result = atoi(value);
+
+	free(value);
+	return result;
+}
+
+static void eval_copy(struct state *s, const char *expr, char *dst,
+	size_t dstsz)
+{
+	char *value = eval_expr(s, expr);
+
+	snprintf(dst, dstsz, "%s", value);
+	free(value);
+}
+
+static int value_is_number(const char *value)
+{
+	char *end;
+
+	if (value == NULL || *value == '\0') {
+		return 0;
+	}
+	strtol(value, &end, 10);
+	return *end == '\0';
+}
+
+static int find_compare(const char *cond, size_t *pos, size_t *oplen)
+{
+	int brace = 0;
+	int quote = 0;
+	size_t i;
+
+	for (i = 0; cond[i] != '\0'; i++) {
+		if (cond[i] == '{' && !quote) {
+			brace = 1;
+		} else if (cond[i] == '}' && !quote) {
+			brace = 0;
+		} else if (cond[i] == '"' && !brace) {
+			quote = !quote;
+		} else if (!brace && !quote) {
+			if (cond[i] == '=' && cond[i + 1] == '=') {
+				*pos = i;
+				*oplen = 2;
+				return 1;
+			}
+			if (cond[i] == '<' && cond[i + 1] == '>') {
+				*pos = i;
+				*oplen = 2;
+				return 1;
+			}
+			if (cond[i] == '<' && cond[i + 1] == '=') {
+				*pos = i;
+				*oplen = 2;
+				return 1;
+			}
+			if (cond[i] == '>' && cond[i + 1] == '=') {
+				*pos = i;
+				*oplen = 2;
+				return 1;
+			}
+			if (cond[i] == '<' || cond[i] == '>') {
+				*pos = i;
+				*oplen = 1;
+				return 1;
+			}
+		}
+	}
+	return 0;
+}
+
+static int eval_condition(struct state *s, const char *cond)
+{
+	size_t pos;
+	size_t oplen;
+	char *lhs;
+	char *rhs;
+	char *left;
+	char *right;
+	int result;
+
+	if (!find_compare(cond, &pos, &oplen)) {
+		char *value = eval_expr(s, cond);
+
+		result = *value != '\0';
+		free(value);
+		return result;
+	}
+	lhs = str_ndup(cond, pos);
+	rhs = strdup(cond + pos + oplen);
+	left = eval_expr(s, lhs);
+	right = eval_expr(s, rhs);
+
+	if (value_is_number(left) && value_is_number(right)) {
+		long l = strtol(left, NULL, 10);
+		long r = strtol(right, NULL, 10);
+
+		if (oplen == 2 && cond[pos] == '=') {
+			result = l == r;
+		} else if (oplen == 2 && cond[pos] == '<' &&
+		    cond[pos + 1] == '>') {
+			result = l != r;
+		} else if (oplen == 2 && cond[pos] == '<') {
+			result = l <= r;
+		} else if (oplen == 2 && cond[pos] == '>') {
+			result = l >= r;
+		} else if (cond[pos] == '<') {
+			result = l < r;
+		} else {
+			result = l > r;
+		}
+	} else {
+		int cmp = strcmp(left, right);
+
+		if (oplen == 2 && cond[pos] == '=') {
+			result = cmp == 0;
+		} else if (oplen == 2 && cond[pos] == '<' &&
+		    cond[pos + 1] == '>') {
+			result = cmp != 0;
+		} else if (oplen == 2 && cond[pos] == '<') {
+			result = cmp <= 0;
+		} else if (oplen == 2 && cond[pos] == '>') {
+			result = cmp >= 0;
+		} else if (cond[pos] == '<') {
+			result = cmp < 0;
+		} else {
+			result = cmp > 0;
+		}
+	}
+	free(lhs);
+	free(rhs);
+	free(left);
+	free(right);
+	return result;
+}
+
+static void exec_init_statement(struct state *s, const char *line)
+{
+	struct script *sc = &s->script;
+	const char *p = line;
+	char name[64];
+	size_t n = 0;
+	char *args[8];
+	int nargs;
+	int i;
+
+	if (strncasecmp(p, "Set", 3) == 0 && isspace((unsigned char)p[3])) {
+		char var[64];
+		size_t vn = 0;
+
+		p += 3;
+		while (isspace((unsigned char)*p)) {
+			p++;
+		}
+		if (*p != '$') {
+			log_msg("init: unsupported Set: %s", line);
+			return;
+		}
+		p++;
+		while (*p != '\0' &&
+		    (isalnum((unsigned char)*p) || *p == '_' || *p == '.')) {
+			if (vn < sizeof(var) - 1) {
+				var[vn++] = *p;
+			}
+			p++;
+		}
+		var[vn] = '\0';
+		while (isspace((unsigned char)*p)) {
+			p++;
+		}
+		if (*p == '=') {
+			p++;
+		}
+		{
+			char *value = eval_expr(s, p);
+
+			script_var_set(sc, var, value);
+			log_msg("init: Set $%s = '%s'", var, value);
+			free(value);
+		}
+		return;
+	}
+
+	while (*p != '\0' && !isspace((unsigned char)*p) &&
+	    n < sizeof(name) - 1) {
+		name[n++] = *p++;
+	}
+	name[n] = '\0';
+	nargs = split_args(p, args, 8);
+
+	if (strcasecmp(name, "ChangeTitle") == 0 && nargs >= 2) {
+		struct widget *w = widget_by_id(s, eval_int(s, args[0]));
+
+		if (w != NULL) {
+			eval_copy(s, args[1], w->title, sizeof(w->title));
+			log_msg("init: ChangeTitle %d = '%s'", w->id,
+				w->title);
+		}
+	} else if (strcasecmp(name, "ChangeLocaleTitle") == 0 && nargs >= 2) {
+		struct widget *w = widget_by_id(s, eval_int(s, args[0]));
+
+		if (w != NULL) {
+			eval_copy(s, args[1], w->locale_title,
+				sizeof(w->locale_title));
+		}
+	} else if (strcasecmp(name, "ChangeWindowTitle") == 0 && nargs >= 1) {
+		eval_copy(s, args[0], sc->window_title,
+			sizeof(sc->window_title));
+		if (s->toplevel != NULL) {
+			xdg_toplevel_set_title(s->toplevel,
+				sc->window_title[0] != '\0' ?
+				sc->window_title : sc->title);
+		}
+		log_msg("init: ChangeWindowTitle = '%s'", sc->window_title);
+	} else if (strcasecmp(name, "ChangePosition") == 0 && nargs >= 3) {
+		struct widget *w = widget_by_id(s, eval_int(s, args[0]));
+
+		if (w != NULL) {
+			w->x = eval_int(s, args[1]);
+			w->y = eval_int(s, args[2]);
+		}
+	} else if (strcasecmp(name, "ChangeSize") == 0 && nargs >= 3) {
+		struct widget *w = widget_by_id(s, eval_int(s, args[0]));
+
+		if (w != NULL) {
+			w->w = eval_int(s, args[1]);
+			w->h = eval_int(s, args[2]);
+		}
+	} else if (strcasecmp(name, "HideWidget") == 0 && nargs >= 1) {
+		struct widget *w = widget_by_id(s, eval_int(s, args[0]));
+
+		if (w != NULL) {
+			w->hidden = 1;
+			log_msg("init: HideWidget %d", w->id);
+		}
+	} else if (strcasecmp(name, "ShowWidget") == 0 && nargs >= 1) {
+		struct widget *w = widget_by_id(s, eval_int(s, args[0]));
+
+		if (w != NULL) {
+			w->hidden = 0;
+		}
+	} else if (strcasecmp(name, "ChangeFont") == 0 && nargs >= 2) {
+		struct widget *w = widget_by_id(s, eval_int(s, args[0]));
+
+		if (w != NULL) {
+			eval_copy(s, args[1], w->font, sizeof(w->font));
+		}
+	} else if (strcasecmp(name, "ChangeIcon") == 0 && nargs >= 2) {
+		struct widget *w = widget_by_id(s, eval_int(s, args[0]));
+
+		if (w != NULL) {
+			eval_copy(s, args[1], w->icon, sizeof(w->icon));
+		}
+	} else if (strcasecmp(name, "WarpPointer") == 0) {
+		log_msg("init: WarpPointer deferred (Wayland has no global warp)");
+	} else if (strcasecmp(name, "Key") == 0) {
+		log_msg("init: Key binding deferred (P1-9)");
+	} else if (strcasecmp(name, "SendSignal") == 0) {
+		log_msg("init: SendSignal deferred (P1-9)");
+	} else if (strcasecmp(name, "Quit") == 0) {
+		log_msg("init: Quit deferred");
+	} else {
+		log_msg("init: unhandled instruction: %.100s", line);
+	}
+	for (i = 0; i < nargs; i++) {
+		free(args[i]);
+	}
+}
+
+static int find_matching_end(const struct script *sc, int begin_index,
+	int end)
+{
+	int depth = 0;
+	int i;
+
+	for (i = begin_index; i < end; i++) {
+		if (strcasecmp(sc->init_lines[i], "Begin") == 0) {
+			depth++;
+		} else if (strcasecmp(sc->init_lines[i], "End") == 0) {
+			depth--;
+			if (depth == 0) {
+				return i;
+			}
+		}
+	}
+	return end - 1;
+}
+
+static void exec_init_block(struct state *s, int start, int end)
+{
+	struct script *sc = &s->script;
+	int i = start;
+
+	while (i < end) {
+		const char *line = sc->init_lines[i];
+
+		if (strcasecmp(line, "Begin") == 0 ||
+		    strcasecmp(line, "End") == 0 ||
+		    strcasecmp(line, "Else") == 0) {
+			i++;
+			continue;
+		}
+		if (strncasecmp(line, "If", 2) == 0 &&
+		    isspace((unsigned char)line[2])) {
+			char cond[1024];
+			char *then;
+			int truth;
+			int body_end;
+			int else_end = -1;
+
+			snprintf(cond, sizeof(cond), "%s", line + 2);
+			then = strcasestr(cond, "Then");
+			if (then != NULL) {
+				*then = '\0';
+			}
+			truth = eval_condition(s, trim(cond));
+			body_end = i;
+			if (i + 1 < end &&
+			    strcasecmp(sc->init_lines[i + 1], "Begin") == 0) {
+				body_end = find_matching_end(sc, i + 1, end);
+				if (body_end + 1 < end &&
+				    strcasecmp(sc->init_lines[body_end + 1],
+				    "Else") == 0) {
+					if (body_end + 2 < end &&
+					    strcasecmp(
+					    sc->init_lines[body_end + 2],
+					    "Begin") == 0) {
+						else_end = find_matching_end(
+							sc, body_end + 2, end);
+					}
+				}
+			}
+			if (truth) {
+				if (body_end > i + 2) {
+					exec_init_block(s, i + 2, body_end);
+				}
+			} else if (else_end > 0) {
+				if (else_end > body_end + 3) {
+					exec_init_block(s, body_end + 3,
+						else_end);
+				}
+			}
+			i = (else_end > 0 ? else_end : body_end) + 1;
+			continue;
+		}
+		exec_init_statement(s, line);
+		i++;
+	}
+}
+
+static void execute_init(struct state *s)
+{
+	if (s->script.ninit_lines == 0) {
+		return;
+	}
+	log_msg("init: executing %d statement line(s)",
+		s->script.ninit_lines);
+	exec_init_block(s, 0, s->script.ninit_lines);
+	log_msg("init: done, %d variable(s)", s->script.nvars);
+}
+
+static void dump_after_init(const struct script *sc)
+{
+	int i;
+
+	if (getenv("NSCDE_WLV_DUMP") == NULL) {
+		return;
+	}
+	log_msg("dump: after-init title='%s' vars=%d", 
+		sc->window_title[0] != '\0' ? sc->window_title : sc->title,
+		sc->nvars);
+	for (i = 0; i < sc->nwidgets; i++) {
+		const struct widget *w = &sc->widgets[i];
+
+		log_msg("dump: after-init widget %d hidden=%d title='%s' "
+			"pos=%d,%d size=%dx%d font='%s'",
+			w->id, w->hidden, w->title, w->x, w->y, w->w, w->h,
+			w->font);
+	}
+	for (i = 0; i < sc->nvars; i++) {
+		log_msg("dump: after-init var $%s='%s'", sc->vars[i].name,
+			sc->vars[i].value);
 	}
 }
 
@@ -1309,6 +2106,7 @@ int main(int argc, char **argv)
 	const char *script_arg;
 	char script_path[4096];
 	struct pollfd fds[2];
+	int i;
 
 	memset(&s, 0, sizeof(s));
 	s.running = 1;
@@ -1338,6 +2136,13 @@ int main(int argc, char **argv)
 	}
 
 	parse_script(script_path, &s.script);
+	/* parse_script() zeroes the script, so populate arguments after it. */
+	s.script.tabarg[0] = (char *)"FvwmScript";
+	for (i = 7; i < argc && i - 6 < MAX_TABARGS; i++) {
+		s.script.tabarg[i - 6] = argv[i];
+	}
+	log_msg("module argc=%d, script args=%d", argc,
+		argc > 7 ? argc - 7 : 0);
 	{
 		int counts[WT_TYPE_COUNT] = { 0 };
 		int commands = 0;
@@ -1359,7 +2164,7 @@ int main(int argc, char **argv)
 			counts[WT_PUSHBUTTON], counts[WT_RECTANGLE],
 			s.script.nwidgets - counts[WT_ITEMDRAW] -
 			counts[WT_PUSHBUTTON] - counts[WT_RECTANGLE],
-			commands, s.script.init_statements);
+			commands, s.script.ninit_lines);
 	}
 	dump_parse(&s.script);
 
@@ -1368,6 +2173,8 @@ int main(int argc, char **argv)
 	if (wayland_init(&s) < 0) {
 		return 1;
 	}
+	execute_init(&s);
+	dump_after_init(&s.script);
 	compat_send_finished_startup(s.to_fvwm);
 
 	{

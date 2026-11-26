@@ -43,3 +43,10 @@ rsync -a --exclude='Makefile*' "$SRC/data/fvwm/" vendor/nscde/data/fvwm/
 - `ksh93`：colormgr/fontmgr/backdropmgr/ised/generate_subpanels/GWM 等
 - `python3`（stdlib）：palette_colorgen、confset
 - 无 GTK / PyGObject 依赖
+
+## 本地规范化（非内容改动）
+
+- `nscde_tools/` 与 `nscde_tools/FvwmScripts/` 下的脚本人为置为可执行
+  （0755）：上游 `tools_SCRIPTS` 安装即为此形态，且 FvwmScript 的
+  `GetOutput` 会直接执行 `$NSCDE_TOOLSDIR/getfont` 等工具。文件内容
+  未做任何修改。

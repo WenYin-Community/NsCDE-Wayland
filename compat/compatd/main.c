@@ -52,6 +52,8 @@ static int nmodules;
 static struct compat_config config;
 static char *module_path;
 static char *module_basename;
+static char *module_args[16];
+static int nmodule_args;
 static struct timer timers[MAX_TIMERS];
 static int running = 1;
 
@@ -107,16 +109,18 @@ static void broadcast_named(uint32_t type, const char *text)
 
 /* --- module management ------------------------------------------------ */
 
-static void spawn_module(const char *script, const char *alias)
+static void spawn_module(const char *script, const char *alias,
+	char **extra_args, int n_extra)
 {
 	int to_fvwm[2];
 	int from_fvwm[2];
 	pid_t pid;
 	char fd1[32];
 	char fd2[32];
-	char *argv[8];
+	char *argv[8 + 16];
 	int argc = 0;
 	char *script_copy;
+	int i;
 
 	if (nmodules >= MAX_MODULES) {
 		log_msg("too many modules");
@@ -149,6 +153,9 @@ static void spawn_module(const char *script, const char *alias)
 		argv[argc++] = (char *)"0";
 		script_copy = strdup(script);
 		argv[argc++] = script_copy;
+		for (i = 0; i < n_extra && i < 16; i++) {
+			argv[argc++] = extra_args[i];
+		}
 		argv[argc] = NULL;
 		execv(module_path, argv);
 		fprintf(stderr, "compatd: cannot exec %s: %s\n", module_path,
@@ -163,8 +170,9 @@ static void spawn_module(const char *script, const char *alias)
 	modules[nmodules].alias = strdup(alias != NULL ? alias : "module");
 	modules[nmodules].mask = 0;
 	nmodules++;
-	log_msg("spawned module '%s' (pid %d, script %s)",
-		alias != NULL ? alias : "module", (int)pid, script);
+	log_msg("spawned module '%s' (pid %d, script %s, args=%d)",
+		alias != NULL ? alias : "module", (int)pid, script,
+		n_extra);
 }
 
 static void remove_module(int index)
@@ -387,7 +395,7 @@ static void handle_module_command(const char *name, char *args)
 				*end = '\0';
 			}
 			snprintf(alias, sizeof(alias), "%s", script);
-			spawn_module(script, alias);
+			spawn_module(script, alias, NULL, 0);
 		} else {
 			log_msg("Module: '%s' is not available in the PoC", token);
 		}
@@ -576,7 +584,7 @@ static void handle_module_text(int index, const char *text)
 		}
 		*p = '\0';
 		snprintf(alias, sizeof(alias), "%s", sname);
-		spawn_module(sname, alias);
+		spawn_module(sname, alias, NULL, 0);
 		return;
 	}
 	execute_command(text);
@@ -615,10 +623,21 @@ int main(int argc, char **argv)
 			module_path = argv[++i];
 		} else if (strcmp(argv[i], "--script") == 0 && i + 1 < argc) {
 			script = argv[++i];
+		} else if (strcmp(argv[i], "--args") == 0 && i + 1 < argc) {
+			char *copy = strdup(argv[++i]);
+			char *save = NULL;
+			char *token;
+
+			for (token = strtok_r(copy, " \t", &save);
+			    token != NULL && nmodule_args < 16;
+			    token = strtok_r(NULL, " \t", &save)) {
+				module_args[nmodule_args++] = strdup(token);
+			}
+			free(copy);
 		} else {
 			fprintf(stderr,
 				"usage: %s --module PATH --script NAME "
-				"[--vendor DIR]\n", argv[0]);
+				"[--vendor DIR] [--args \"ARG ...\"]\n", argv[0]);
 			return 2;
 		}
 	}
@@ -654,7 +673,7 @@ int main(int argc, char **argv)
 	sa.sa_handler = SIG_IGN;
 	sigaction(SIGPIPE, &sa, NULL);
 
-	spawn_module(script, script);
+	spawn_module(script, script, module_args, nmodule_args);
 
 	while (running) {
 		struct pollfd fds[MAX_MODULES];

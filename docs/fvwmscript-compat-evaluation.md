@@ -556,3 +556,10 @@ labwc 源码并做 Phase 0 复测，**根因已定位：旧 `rc.xml.in` 把 `<de
   Rectangle×1）与 2 条归属正确的 Do 命令（w4:1→`$Action1`、
   w5:1→`$Action2`），`unknown_lines=0`；`NSCDE_WLV_DUMP=1` 可输出解析树；
   Phase 0 验收回归通过。详见差距文档 §8。
+- ✅ **P1-2（2026-11-26）**：Init 解释器落地——变量 `$var`/`Set`、表达式
+  求值（`{}`/`""`、`$var`、`(函数 …)`、串接）、`GetScriptArgument`/
+  `GetOutput`（popen、行/列语义）、`==/<>/<=/>=/< />` 条件、
+  If/Then/Else 嵌套、Change*/Hide/Show 指令子集、compatd `--args`；
+  ActionForm Init 带参执行成功（$Txt1 经 fold 管道取得 'Proceed'、
+  窗口标题 'Demo'、Widget 2 隐藏、按钮标题更新），`make test-compat`
+  三项全绿。详见差距文档 §9。

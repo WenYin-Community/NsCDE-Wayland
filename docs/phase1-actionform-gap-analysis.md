@@ -219,6 +219,59 @@ dump:     widget 5 signal=1 do: $Action2
 | Widget 3 图标 `NsCDE/Question.xpm` 未绘制 | P1-8 |
 | Init 未执行：标题/正文为空、位置未调整 | P1-2/P1-3/P1-4 |
 | `SendSignal`/`Quit`/`Key` 未执行，点击 SingleClic 只回发 Do | P1-4/P1-9 |
-| `Do $Action1` 变量未展开（当前仅记录 pending） | P1-2 |
-| 脚本参数未传递（`GetScriptArgument`） | P1-10 |
+| `Do $Action1` 变量未展开（当前仅记录 pending） | ~~P1-2~~ 已完成 |
+| 脚本参数未传递（`GetScriptArgument`） | ~~P1-10~~ P1-2 已实现（compatd `--args`） |
+
+## 9. P1-2 实施结果（2026-11-26，已完成 ✅）
+
+**实现**（`fvwmscript-wl` 新增 Init 解释器，约 900 行）：
+
+- **变量存储**：`$var` 命名空间（最多 64 个，值 1024 字节），`Set $var = expr`；
+- **表达式求值** `eval_expr`：`{}`/`""` 字面量、`$var` 引用、`(函数 args…)`
+  调用、相邻片段串接（FvwmScript 的 CalcArg 语义）；
+- **内建函数**：`GetScriptArgument N`（TabArg 映射）、`GetOutput cmd line col`
+  （`popen`，line 1 起；col -1 取整行、否则 1 基单词，与 fvwm3
+  `Instructions.c:321-418` 语义一致）；未知函数告警返回空串；
+- **条件求值**：`==`/`<>`/`<=`/`>=`/`<`/`>`，双方均为数字时数值比较，
+  否则字符串比较（含 `{}` 内运算符不误判）；
+- **If/Then/Else 块**：`Begin/End` 配对、嵌套、Else 分支；
+- **Init 指令子集**：`ChangeTitle`/`ChangeLocaleTitle`/`ChangeWindowTitle`
+  （含 xdg_toplevel 标题）/`ChangePosition`/`ChangeSize`/`HideWidget`/
+  `ShowWidget`/`ChangeFont`/`ChangeIcon`；`WarpPointer`/`Key`/`SendSignal`/
+  `Quit` 记录为 deferred（P1-4/P1-9）；
+- **参数传递**：compatd `--args "…"` → 模块 argv → `TabArg[1..]`；
+- **事件命令**：`Do $var` 在点击时求值后回发（未定义变量告警跳过）；
+- **渲染**：隐藏控件跳过绘制；标题/位置改动即时生效；
+- **诊断**：`NSCDE_WLV_DUMP=1` 追加 `after-init` 段（窗口标题、控件
+  隐藏/标题/位置/字体、全部变量）。
+
+**实测证据**（headless labwc 0.20.2，`--args "Proceed OK Cancel Demo Nop Nop"`）：
+
+```
+init: Set $TaskText = 'Proceed'
+init: Set $OkStr = 'OK' / $CancelStr = 'Cancel' / $NewWindowTitle = 'Demo'
+init: Set $Action1 = 'Nop' / $Action2 = 'Nop'
+init: ChangeWindowTitle = 'Demo'
+init: Set $Txt1Cmd = 'echo 'Proceed' | fold -w 44 -s | sed -n 1p'
+init: Set $Txt1 = 'Proceed'        ← GetOutput 管道求值成功
+init: Set $Txt2 = ''
+init: ChangeTitle 1 = 'Proceed'
+init: HideWidget 2
+init: ChangeTitle 4 = 'OK' / ChangeTitle 5 = 'Cancel'
+init: Set $DefFont = 'xft:DejaVu Serif,…:size=10'   ← getfont 实际执行
+init: done, 11 variable(s)
+after-init title='Demo'
+after-init widget 1 hidden=0 title='Proceed' pos=64,30
+after-init widget 2 hidden=1
+```
+
+- 截图确认：`Proceed` 文本（左对齐、x=64,y=30）、OK/Cancel 按钮文字、
+  分隔线；Widget 2 已隐藏；
+- 三项验收全绿：`phase 0`、`p1-1`、`p1-2`（`make test-compat`）；
+- 附带修复：vendored `nscde_tools` 执行位（上游安装形态 755，GetOutput
+  需要直接执行 getfont）——见 `vendor/nscde/UPSTREAM.md`。
+
+**P1-2 后剩余（按计划）**：字体渲染用脚本 Font（P1-7）、图标（P1-8）、
+按钮 h=0 自动增高（P1-6）、SendSignal/Quit/Key（P1-9）、ItemDraw 图标与
+文本混排（P1-5）、InputForm/ExecDialog（后续）。
 

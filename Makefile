@@ -88,3 +88,4 @@ compat:
 test-compat: compat
 	compat/test/phase0.sh
 	compat/test/p1-1-actionform.sh
+	compat/test/p1-2-actionform-init.sh
