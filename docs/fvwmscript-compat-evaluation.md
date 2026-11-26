@@ -622,5 +622,9 @@ labwc 源码并做 Phase 0 复测，**根因已定位：旧 `rc.xml.in` 把 `<de
   ChangeValue 按控件类型钳制；ExecDialog `$pos/$posmax=1`、
   Ctrl+Return→TerminalMode→ChangeValue 2=1→Quit、
   Shift+Return→LeaveOpen→ChangeValue 3=1，合成 Then/Else 分支验证；
-  新增 `p1-16-arithmetic.sh`，十二项全绿。剩余：P1-17（`$[...]` 展开/
-  ChangeMinValue/Key 多 token）、P1-18（降级 + ExecDialog gate）。
+  新增 `p1-16-arithmetic.sh`，十二项全绿。
+- ✅ **P1-17（2026-11-26）**：compatd 命令 `$[...]` 展开
+  （infostore/ENV/gt 回退）、`ChangeMinValue/MaxValue`、Key 多 token
+  无分隔拼接（LastString `7Hello`）；合成用例 marker 验证 Exec 展开
+  （`xterm`）、Min/Max 钳制、多 token 键；新增 `p1-17-expansion.sh`，
+  十三项全绿。剩余：P1-18（用户函数降级 + ExecDialog gate）。

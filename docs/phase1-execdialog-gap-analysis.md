@@ -218,3 +218,36 @@ Shift+Return: Set $keystr = 'LeaveOpen'    -> ChangeValue 3 = 1
 
 **剩余**：ED-5/ED-6/ED-8（`$[...]` 展开、ChangeMinValue/MaxValue、
 Key 多 token）→ P1-17；ED-9/ED-10 + ExecDialog gate → P1-18。
+
+## 9. P1-17 实施结果（2026-11-26，已完成 ✅）
+
+**实现**：
+
+- **命令 `$[...]` 展开**（compatd，扮演 FVWM 命令解析器）：
+  `$[infostore.*]`（InfoStore）、`$[ENV]`（环境变量）、
+  `$[gt.*]`（无 catalog 时回退未翻译文本）；作用于所有模块命令
+  （Exec/InfoStoreAdd/…）；模块求值器对 `$[...]` **原样保留**，
+  不再吞掉 `$`；
+- **`ChangeMinValue` / `ChangeMaxValue`**：写入控件 `value_min/max`，
+  越界时钳制 `value` 并重绘（fvwm3 语义，存 value2/value3）；
+- **Key 多 token 动作文本**：`Key <key> <mods> <wid> <sig> <tokens…>`
+  将剩余 token **无分隔拼接**为 LastString（fvwm3 `strcat` 语义）。
+
+**实测证据**（合成脚本）：
+
+```
+InfoStoreAdd p1_17.copy=hello                 ← $[infostore.*]
+InfoStoreAdd p1_17.env=/home/zemi             ← $[ENV]
+InfoStoreAdd p1_17.gt=Exec Dialog             ← $[gt.*] 回退
+exec: echo 'xterm' > /tmp/nscde-p1-17-exec.txt ← Exec 命令展开
+marker 内容：xterm
+ChangeMinValue 1 = 5 (value=5) / ChangeMaxValue 1 = 2 (value=2)
+Key F1: last='7Hello' → InfoStoreAdd p1_17.last=7Hello
+```
+
+- 十三项验收全绿（新增 `p1-17-expansion.sh`）：`phase 0`、`p1-1`、`p1-2`、
+  `p1-6`、`p1-8`、`p1-9`、`p1-10`、`p1-11`、`p1-12/p1-13`、`p1-15`、
+  `p1-16`、`p1-17`、`inputform-gate`。
+
+**剩余**：ED-9/ED-10（`f_DisplayURL` 等用户函数降级、`Exec` 语义固化）+
+ExecDialog gate → P1-18，随后 Phase 1 三脚本 gate 全部达成。

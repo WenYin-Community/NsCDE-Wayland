@@ -317,6 +317,10 @@ void config_expand(const struct compat_config *cfg, const char *in, char *out,
 				(int)(end - (p + 2)), p + 2);
 			if (strncmp(name, "infostore.", 10) == 0) {
 				value = config_info_get(cfg, name + 10);
+			} else if (strncmp(name, "gt.", 3) == 0) {
+				/* gettext key: without catalogs, fall back to the
+				 * untranslated English text. */
+				value = name + 3;
 			} else {
 				value = getenv(name);
 				if (value == NULL) {

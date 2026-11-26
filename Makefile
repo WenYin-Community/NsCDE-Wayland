@@ -97,4 +97,5 @@ test-compat: compat
 	compat/test/p1-12-schedule.sh
 	compat/test/p1-15-checkbox.sh
 	compat/test/p1-16-arithmetic.sh
+	compat/test/p1-17-expansion.sh
 	compat/test/inputform-gate.sh

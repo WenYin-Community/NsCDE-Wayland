@@ -1,0 +1,34 @@
+#
+# P1-17 synthetic case: $[...] expansion, ChangeMin/MaxValue and
+# multi-token Key action text.
+#
+WindowTitle {Expand Test}
+WindowSize 220 80
+
+Init
+Begin
+   Do {InfoStoreAdd p1_17.src hello}
+   Do {InfoStoreAdd p1_17.copy $[infostore.p1_17.src]}
+   Do {InfoStoreAdd p1_17.env $[HOME]}
+   Do {InfoStoreAdd p1_17.gt $[gt.Exec Dialog]}
+   Do {InfoStoreAdd terminal xterm}
+   Do {Exec echo '} $[infostore.terminal] {' > /tmp/nscde-p1-17-exec.txt}
+   ChangeMinValue 1 5
+   ChangeMaxValue 1 2
+   Key F1 A 1 1 7 {Hello}
+End
+
+Widget 1
+   Property
+   Size 150 20
+   Position 10 10
+   Type TextField
+   Title {abcdefgh}
+   Colorset 20
+   Main
+      Case message of
+      1 :
+      Begin
+         Do {InfoStoreAdd p1_17.last "} (LastString) {"}
+      End
+End

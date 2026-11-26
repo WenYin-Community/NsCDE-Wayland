@@ -418,11 +418,16 @@ static void handle_module_command(const char *name, char *args)
 
 static void execute_command(const char *command)
 {
+	char expanded[4096];
 	char buf[4096];
 	char *p;
 	char *name;
 	char *args;
 
+	/* fvwm expanded $[...] before executing module commands; compatd
+	 * takes that role here. */
+	config_expand(&config, command, expanded, sizeof(expanded));
+	command = expanded;
 	snprintf(buf, sizeof(buf), "%s", command);
 	p = buf;
 	while (isspace((unsigned char)*p)) {

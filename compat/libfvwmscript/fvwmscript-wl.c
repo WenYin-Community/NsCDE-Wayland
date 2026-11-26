@@ -125,7 +125,9 @@ struct widget {
 	int no_focus;
 	int hidden;
 	int colorset; /* -1 = inherit window colorset */
-	int value; /* TextField caret byte offset */
+	int value; /* TextField caret byte offset / CheckBox state */
+	int value_min;
+	int value_max;
 	struct event_case cases[MAX_CASES];
 	int ncases;
 };
@@ -2385,6 +2387,21 @@ static char *eval_expr(struct state *s, const char *expr)
 			char name[128];
 			size_t vn = 0;
 
+			if (p[1] == '[') {
+				/* Keep $[...] verbatim; compatd expands it as
+				 * FVWM would. */
+				const char *close = strchr(p + 2, ']');
+
+				if (close != NULL) {
+					char *tmp = str_ndup(p,
+						(size_t)(close - p + 1));
+
+					append_piece(&out, &len, &cap, tmp);
+					free(tmp);
+					p = close + 1;
+					continue;
+				}
+			}
 			p++;
 			while (*p != '\0' &&
 			    (isalnum((unsigned char)*p) || *p == '_' ||
@@ -2684,9 +2701,16 @@ static void exec_script_statement(struct state *s, const char *line)
 			b->mods = mods;
 			b->widget_id = eval_int(s, args[2]);
 			b->signal = eval_int(s, args[3]);
-			if (nargs >= 5) {
-				eval_copy(s, args[4], b->last_string,
-					sizeof(b->last_string));
+			b->last_string[0] = '\0';
+			for (k = 4; k < nargs; k++) {
+				char *piece = eval_expr(s, args[k]);
+				size_t used = strlen(b->last_string);
+				size_t room = sizeof(b->last_string) - used - 1;
+
+				if (room > 0 && piece != NULL) {
+					strncat(b->last_string, piece, room);
+				}
+				free(piece);
 			}
 			s->script.nkeys++;
 			log_msg("Key %s mods=%u -> widget %d signal %d",
@@ -2765,6 +2789,30 @@ static void exec_script_statement(struct state *s, const char *line)
 				sc->window_title : sc->title);
 		}
 		log_msg("init: ChangeWindowTitle = '%s'", sc->window_title);
+	} else if (strcasecmp(name, "ChangeMinValue") == 0 && nargs >= 2) {
+		struct widget *w = widget_by_id(s, eval_int(s, args[0]));
+
+		if (w != NULL) {
+			w->value_min = eval_int(s, args[1]);
+			if (w->value < w->value_min) {
+				w->value = w->value_min;
+			}
+			log_msg("ChangeMinValue %d = %d (value=%d)", w->id,
+				w->value_min, w->value);
+			commit_frame(s);
+		}
+	} else if (strcasecmp(name, "ChangeMaxValue") == 0 && nargs >= 2) {
+		struct widget *w = widget_by_id(s, eval_int(s, args[0]));
+
+		if (w != NULL) {
+			w->value_max = eval_int(s, args[1]);
+			if (w->value > w->value_max) {
+				w->value = w->value_max;
+			}
+			log_msg("ChangeMaxValue %d = %d (value=%d)", w->id,
+				w->value_max, w->value);
+			commit_frame(s);
+		}
 	} else if (strcasecmp(name, "ChangeColorset") == 0 && nargs >= 2) {
 		int id = eval_int(s, args[0]);
 		int colorset = eval_int(s, args[1]);
