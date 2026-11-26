@@ -39,8 +39,10 @@
 #include "compat-proto.h"
 #include "xdg-shell-client-protocol.h"
 
-#define MAX_BUTTONS 8
-#define MAX_COMMANDS 8
+#define MAX_WIDGETS 16
+#define MAX_CASES 8
+#define MAX_CASE_COMMANDS 8
+#define COMMAND_MAX 1024
 
 struct colorset {
 	int defined;
@@ -50,12 +52,56 @@ struct colorset {
 	unsigned long shadow;
 };
 
-struct button {
+enum widget_type {
+	WT_UNKNOWN = 0,
+	WT_ITEMDRAW,
+	WT_PUSHBUTTON,
+	WT_RECTANGLE,
+	WT_CHECKBOX,
+	WT_RADIOBUTTON,
+	WT_TEXTFIELD,
+	WT_LIST,
+	WT_MENU,
+	WT_POPUPMENU,
+	WT_HSCROLLBAR,
+	WT_VSCROLLBAR,
+	WT_MINISCROLL,
+	WT_SWALLOWEXEC,
+	WT_HDIPSTICK,
+	WT_VDIPSTICK,
+	WT_TYPE_COUNT
+};
+
+enum text_align {
+	ALIGN_NONE = 0,
+	ALIGN_LEFT,
+	ALIGN_CENTER,
+	ALIGN_RIGHT
+};
+
+struct event_case {
+	int signal; /* -1 = SingleClic, -2 = DoubleClic, > 0 numeric */
+	int statements; /* non-Do instructions (execution: P1-4) */
+	char commands[MAX_CASE_COMMANDS][COMMAND_MAX]; /* raw Do bodies */
+	int ncommands;
+};
+
+struct widget {
+	int id;
+	int type;
 	int x;
 	int y;
 	int w;
 	int h;
 	char title[256];
+	char locale_title[256];
+	char icon[256];
+	char font[128];
+	int align;
+	int no_relief_string;
+	int no_focus;
+	struct event_case cases[MAX_CASES];
+	int ncases;
 };
 
 struct script {
@@ -63,11 +109,12 @@ struct script {
 	int width;
 	int height;
 	int colorset;
-	int nbuttons;
-	struct button buttons[MAX_BUTTONS];
-	char commands[MAX_COMMANDS][2048];
-	int ncommands;
-	int pressed_button;
+	struct widget widgets[MAX_WIDGETS];
+	int nwidgets;
+	int init_statements;
+	int use_gettext;
+	int unknown_lines;
+	int pressed_widget; /* widget id, -1 = none */
 };
 
 struct state {
@@ -179,125 +226,455 @@ static int extract_braced(const char *start, const char *end_marker,
 	return 0;
 }
 
+static const char *widget_type_name(int type)
+{
+	switch (type) {
+	case WT_ITEMDRAW: return "ItemDraw";
+	case WT_PUSHBUTTON: return "PushButton";
+	case WT_RECTANGLE: return "Rectangle";
+	case WT_CHECKBOX: return "CheckBox";
+	case WT_RADIOBUTTON: return "RadioButton";
+	case WT_TEXTFIELD: return "TextField";
+	case WT_LIST: return "List";
+	case WT_MENU: return "Menu";
+	case WT_POPUPMENU: return "PopupMenu";
+	case WT_HSCROLLBAR: return "HScrollBar";
+	case WT_VSCROLLBAR: return "VScrollBar";
+	case WT_MINISCROLL: return "MiniScroll";
+	case WT_SWALLOWEXEC: return "SwallowExec";
+	case WT_HDIPSTICK: return "HDipstick";
+	case WT_VDIPSTICK: return "VDipstick";
+	default: return "Unknown";
+	}
+}
+
+static int widget_type_from_name(const char *name)
+{
+	static const struct {
+		const char *name;
+		int type;
+	} table[] = {
+		{ "ItemDraw", WT_ITEMDRAW },
+		{ "PushButton", WT_PUSHBUTTON },
+		{ "Rectangle", WT_RECTANGLE },
+		{ "CheckBox", WT_CHECKBOX },
+		{ "RadioButton", WT_RADIOBUTTON },
+		{ "TextField", WT_TEXTFIELD },
+		{ "List", WT_LIST },
+		{ "Menu", WT_MENU },
+		{ "PopupMenu", WT_POPUPMENU },
+		{ "HScrollBar", WT_HSCROLLBAR },
+		{ "VScrollBar", WT_VSCROLLBAR },
+		{ "MiniScroll", WT_MINISCROLL },
+		{ "SwallowExec", WT_SWALLOWEXEC },
+		{ "HDipstick", WT_HDIPSTICK },
+		{ "VDipstick", WT_VDIPSTICK },
+	};
+	size_t i;
+
+	for (i = 0; i < sizeof(table) / sizeof(table[0]); i++) {
+		if (strcasecmp(name, table[i].name) == 0) {
+			return table[i].type;
+		}
+	}
+	return WT_UNKNOWN;
+}
+
+static void copy_value(const char *src, char *dst, size_t dstsz)
+{
+	char tmp[1024];
+	char *t;
+	size_t len;
+
+	snprintf(tmp, sizeof(tmp), "%s", src);
+	t = trim(tmp);
+	len = strlen(t);
+	if (len >= 2 && ((t[0] == '{' && t[len - 1] == '}') ||
+	    (t[0] == '"' && t[len - 1] == '"'))) {
+		t++;
+		len -= 2;
+		t[len] = '\0';
+	}
+	snprintf(dst, dstsz, "%s", t);
+}
+
+static int parse_case_label(const char *line, int *signal)
+{
+	char buf[128];
+	char *t;
+	char *end;
+	size_t len = strlen(line);
+	long value;
+
+	if (len < 2 || len >= sizeof(buf) || line[len - 1] != ':') {
+		return 0;
+	}
+	memcpy(buf, line, len - 1);
+	buf[len - 1] = '\0';
+	t = trim(buf);
+	if (*t == '\0') {
+		return 0;
+	}
+	if (strcasecmp(t, "SingleClic") == 0) {
+		*signal = -1;
+		return 1;
+	}
+	if (strcasecmp(t, "DoubleClic") == 0) {
+		*signal = -2;
+		return 1;
+	}
+	value = strtol(t, &end, 10);
+	if (end != t && *end == '\0') {
+		*signal = (int)value;
+		return 1;
+	}
+	return 0;
+}
+
+static void add_case_command(struct event_case *c, const char *command)
+{
+	char tmp[COMMAND_MAX];
+	char *t;
+
+	if (c == NULL || c->ncommands >= MAX_CASE_COMMANDS) {
+		return;
+	}
+	snprintf(tmp, sizeof(tmp), "%s", command);
+	t = trim(tmp);
+	if (*t == '\0') {
+		return;
+	}
+	snprintf(c->commands[c->ncommands], COMMAND_MAX, "%s", t);
+	c->ncommands++;
+}
+
+static void parse_widget_flags(struct widget *w, char *args)
+{
+	char *token;
+	char *save = NULL;
+
+	for (token = strtok_r(args, " \t", &save); token != NULL;
+	    token = strtok_r(NULL, " \t", &save)) {
+		if (strcasecmp(token, "NoReliefString") == 0) {
+			w->no_relief_string = 1;
+		} else if (strcasecmp(token, "NoFocus") == 0) {
+			w->no_focus = 1;
+		} else if (strcasecmp(token, "Left") == 0) {
+			w->align = ALIGN_LEFT;
+		} else if (strcasecmp(token, "Center") == 0) {
+			w->align = ALIGN_CENTER;
+		} else if (strcasecmp(token, "Right") == 0) {
+			w->align = ALIGN_RIGHT;
+		}
+	}
+}
+
+enum parse_section {
+	SEC_TOP = 0,
+	SEC_INIT,
+	SEC_PROPS,
+	SEC_MAIN
+};
+
 static void parse_script(const char *path, struct script *sc)
 {
-	FILE *fp = fopen(path, "r");
+	FILE *fp;
 	char line[4096];
-	int current_button = -1;
+	enum parse_section sec = SEC_TOP;
+	int init_depth = 0;
+	int widget_index = -1;
+	int case_depth = 0;
+	int current_case = -1;
+	int pending_do = 0;
+	char do_buf[COMMAND_MAX];
+	size_t do_len = 0;
 
 	memset(sc, 0, sizeof(*sc));
 	sc->width = 200;
 	sc->height = 80;
 	sc->colorset = -1;
-	sc->pressed_button = -1;
+	sc->pressed_widget = -1;
 
+	fp = fopen(path, "r");
 	if (fp == NULL) {
 		log_msg("cannot open script %s: %s", path, strerror(errno));
 		return;
 	}
 	while (fgets(line, sizeof(line), fp) != NULL) {
 		char *p = trim(line);
+		struct widget *w;
+		int signal;
 
 		if (*p == '\0' || *p == '#') {
 			continue;
 		}
-		if (strncasecmp(p, "WindowTitle", 11) == 0 &&
-		    isspace((unsigned char)p[11])) {
-			char value[256];
 
-			extract_braced(p + 11, NULL, value, sizeof(value));
-			snprintf(sc->title, sizeof(sc->title), "%s", value);
-			continue;
-		}
-		if (strncasecmp(p, "WindowSize", 10) == 0) {
-			sscanf(p + 10, "%d %d", &sc->width, &sc->height);
-			continue;
-		}
-		if (strncasecmp(p, "Colorset", 8) == 0 &&
-		    isdigit((unsigned char)p[8])) {
-			sc->colorset = atoi(p + 8);
-			continue;
-		}
-		if (strncasecmp(p, "Widget", 6) == 0 &&
-		    isspace((unsigned char)p[6])) {
-			int index = atoi(p + 6);
-			if (index >= 1 && sc->nbuttons < MAX_BUTTONS) {
-				current_button = sc->nbuttons++;
-				sc->buttons[current_button].x = 8;
-				sc->buttons[current_button].y = 8;
-				sc->buttons[current_button].w = sc->width - 16;
-				sc->buttons[current_button].h = sc->height - 16;
-			}
-			continue;
-		}
-		if (current_button >= 0) {
-			struct button *b = &sc->buttons[current_button];
+		/* Multi-line Do { ... } accumulation. */
+		if (pending_do) {
+			const char *close = strchr(p, '}');
+			size_t chunk = close != NULL ?
+				(size_t)(close - p) : strlen(p);
 
-			if (strncasecmp(p, "Position", 8) == 0) {
-				sscanf(p + 8, "%d %d", &b->x, &b->y);
-				continue;
+			if (do_len + chunk + 2 < sizeof(do_buf)) {
+				if (do_len > 0) {
+					do_buf[do_len++] = '\n';
+				}
+				memcpy(do_buf + do_len, p, chunk);
+				do_len += chunk;
+				do_buf[do_len] = '\0';
 			}
-			if (strncasecmp(p, "Size", 4) == 0) {
-				sscanf(p + 4, "%d %d", &b->w, &b->h);
-				continue;
+			if (close != NULL) {
+				if (widget_index >= 0 && current_case >= 0) {
+					add_case_command(
+						&sc->widgets[widget_index]
+						.cases[current_case], do_buf);
+				}
+				pending_do = 0;
+				do_len = 0;
 			}
-			if (strncasecmp(p, "Title", 5) == 0 &&
-			    isspace((unsigned char)p[5])) {
-				char value[256];
+			continue;
+		}
 
-				extract_braced(p + 5, NULL, value, sizeof(value));
-				snprintf(b->title, sizeof(b->title), "%s", value);
-				continue;
+		switch (sec) {
+		case SEC_TOP:
+			if (strncasecmp(p, "UseGettext", 10) == 0) {
+				sc->use_gettext = 1;
+			} else if (strncasecmp(p, "WindowTitle", 11) == 0 &&
+			    isspace((unsigned char)p[11])) {
+				copy_value(p + 11, sc->title,
+					sizeof(sc->title));
+			} else if (strncasecmp(p, "WindowSize", 10) == 0) {
+				sscanf(p + 10, "%d %d", &sc->width,
+					&sc->height);
+			} else if (strncasecmp(p, "Colorset", 8) == 0 &&
+			    isspace((unsigned char)p[8])) {
+				int value;
+
+				if (sscanf(p + 8, "%d", &value) == 1) {
+					sc->colorset = value;
+				}
+			} else if (strcasecmp(p, "Init") == 0) {
+				sec = SEC_INIT;
+				init_depth = 0;
+			} else if (strncasecmp(p, "Widget", 6) == 0 &&
+			    isspace((unsigned char)p[6])) {
+				if (sc->nwidgets < MAX_WIDGETS) {
+					widget_index = sc->nwidgets++;
+					w = &sc->widgets[widget_index];
+					memset(w, 0, sizeof(*w));
+					w->id = atoi(p + 6);
+					w->type = WT_UNKNOWN;
+					w->x = 8;
+					w->y = 8;
+					w->w = sc->width - 16;
+					w->h = sc->height - 16;
+					w->align = ALIGN_CENTER;
+				} else {
+					widget_index = -1;
+				}
+				sec = SEC_PROPS;
+			} else {
+				sc->unknown_lines++;
 			}
+			break;
+		case SEC_INIT:
+			if (strcasecmp(p, "Begin") == 0) {
+				init_depth++;
+			} else if (strcasecmp(p, "End") == 0) {
+				if (init_depth > 0) {
+					init_depth--;
+				}
+				if (init_depth == 0) {
+					sec = SEC_TOP;
+				}
+			} else {
+				sc->init_statements++;
+			}
+			break;
+		case SEC_PROPS:
+			if (widget_index < 0) {
+				if (strcasecmp(p, "End") == 0) {
+					sec = SEC_TOP;
+				}
+				break;
+			}
+			w = &sc->widgets[widget_index];
+			if (strcasecmp(p, "Property") == 0) {
+				/* marker only */
+			} else if (strcasecmp(p, "Main") == 0) {
+				sec = SEC_MAIN;
+				current_case = -1;
+				case_depth = 0;
+			} else if (strcasecmp(p, "End") == 0) {
+				sec = SEC_TOP;
+				widget_index = -1;
+			} else if (strncasecmp(p, "Position", 8) == 0) {
+				sscanf(p + 8, "%d %d", &w->x, &w->y);
+			} else if (strncasecmp(p, "Size", 4) == 0) {
+				sscanf(p + 4, "%d %d", &w->w, &w->h);
+			} else if (strncasecmp(p, "Type", 4) == 0) {
+				char type_name[64] = "";
+
+				sscanf(trim(p + 4), "%63s", type_name);
+				w->type = widget_type_from_name(type_name);
+			} else if (strncasecmp(p, "LocaleTitle", 11) == 0) {
+				copy_value(p + 11, w->locale_title,
+					sizeof(w->locale_title));
+			} else if (strncasecmp(p, "Title", 5) == 0) {
+				copy_value(p + 5, w->title,
+					sizeof(w->title));
+			} else if (strncasecmp(p, "Icon", 4) == 0) {
+				copy_value(p + 4, w->icon,
+					sizeof(w->icon));
+			} else if (strncasecmp(p, "Font", 4) == 0) {
+				copy_value(p + 4, w->font,
+					sizeof(w->font));
+			} else if (strncasecmp(p, "Flags", 5) == 0) {
+				parse_widget_flags(w, trim(p + 5));
+			} else {
+				sc->unknown_lines++;
+			}
+			break;
+		case SEC_MAIN:
+			if (widget_index < 0) {
+				sec = SEC_TOP;
+				break;
+			}
+			w = &sc->widgets[widget_index];
+			if (strncasecmp(p, "Case", 4) == 0 &&
+			    isspace((unsigned char)p[4])) {
+				current_case = -1;
+				case_depth = 0;
+			} else if (parse_case_label(p, &signal)) {
+				if (w->ncases < MAX_CASES) {
+					current_case = w->ncases++;
+					memset(&w->cases[current_case], 0,
+						sizeof(w->cases[0]));
+					w->cases[current_case].signal = signal;
+				} else {
+					current_case = -1;
+				}
+				case_depth = 0;
+			} else if (strcasecmp(p, "Begin") == 0) {
+				if (current_case >= 0) {
+					case_depth++;
+				}
+			} else if (strcasecmp(p, "End") == 0) {
+				if (case_depth > 0) {
+					case_depth--;
+				} else {
+					sec = SEC_TOP;
+					widget_index = -1;
+					current_case = -1;
+				}
+			} else if (current_case >= 0) {
+				struct event_case *c = &w->cases[current_case];
+
+				if (strncasecmp(p, "Do", 2) == 0 &&
+				    (isspace((unsigned char)p[2]) ||
+				    p[2] == '{')) {
+					char *expr = trim(p + 2);
+
+					if (*expr == '{') {
+						const char *close =
+							strchr(expr, '}');
+						if (close != NULL) {
+							char inner[COMMAND_MAX];
+
+							extract_braced(expr,
+								NULL, inner,
+								sizeof(inner));
+							add_case_command(c,
+								inner);
+						} else {
+							pending_do = 1;
+							do_len = 0;
+							do_buf[0] = '\0';
+							snprintf(do_buf,
+								sizeof(do_buf),
+								"%s",
+								trim(expr + 1));
+							do_len = strlen(do_buf);
+						}
+					} else {
+						add_case_command(c, expr);
+					}
+				} else {
+					c->statements++;
+				}
+			}
+			break;
 		}
 	}
 	fclose(fp);
 
-	/* Collect Do {} actions following the SingleClic event label. */
-	{
-		FILE *fp2 = fopen(path, "r");
-		char *text;
-		long size;
-		const char *cursor;
+	if (sc->width <= 0) {
+		sc->width = 200;
+	}
+	if (sc->height <= 0) {
+		sc->height = 80;
+	}
+	for (int i = 0; i < sc->nwidgets; i++) {
+		struct widget *w = &sc->widgets[i];
 
-		if (fp2 == NULL) {
-			return;
+		/* FvwmScript clamps zero sizes before widgets auto-grow. */
+		if (w->w == 0) {
+			w->w = 1;
 		}
-		fseek(fp2, 0, SEEK_END);
-		size = ftell(fp2);
-		fseek(fp2, 0, SEEK_SET);
-		text = calloc((size_t)size + 1, 1);
-		if (text == NULL) {
-			fclose(fp2);
-			return;
+		if (w->h == 0) {
+			w->h = 1;
 		}
-		if (fread(text, 1, (size_t)size, fp2) != (size_t)size) {
-			free(text);
-			fclose(fp2);
-			return;
-		}
-		fclose(fp2);
+	}
+}
 
-		cursor = strcasestr(text, "SingleClic");
-		if (cursor != NULL) {
-			const char *scan = cursor + 10;
-			while ((scan = strstr(scan, "Do")) != NULL &&
-			    sc->ncommands < MAX_COMMANDS) {
-				char cmd[2048];
+static void dump_parse(const struct script *sc)
+{
+	int counts[WT_TYPE_COUNT] = { 0 };
+	int total_commands = 0;
+	int i;
+	int j;
 
-				if (extract_braced(scan, NULL, cmd, sizeof(cmd))
-				    == 0) {
-					char *t = trim(cmd);
-					if (*t != '\0') {
-						snprintf(sc->commands[sc->ncommands],
-							sizeof(sc->commands[0]), "%s", t);
-						sc->ncommands++;
-					}
-				}
-				scan += 2;
+	if (getenv("NSCDE_WLV_DUMP") == NULL) {
+		return;
+	}
+	for (i = 0; i < sc->nwidgets; i++) {
+		counts[sc->widgets[i].type]++;
+		for (j = 0; j < sc->widgets[i].ncases; j++) {
+			total_commands += sc->widgets[i].cases[j].ncommands;
+		}
+	}
+	log_msg("dump: title='%s' size=%dx%d colorset=%d gettext=%d "
+		"init_statements=%d unknown_lines=%d",
+		sc->title, sc->width, sc->height, sc->colorset,
+		sc->use_gettext, sc->init_statements, sc->unknown_lines);
+	log_msg("dump: widgets=%d ItemDraw=%d PushButton=%d Rectangle=%d "
+		"other=%d event_commands=%d",
+		sc->nwidgets, counts[WT_ITEMDRAW], counts[WT_PUSHBUTTON],
+		counts[WT_RECTANGLE],
+		sc->nwidgets - counts[WT_ITEMDRAW] - counts[WT_PUSHBUTTON] -
+		counts[WT_RECTANGLE], total_commands);
+	for (i = 0; i < sc->nwidgets; i++) {
+		const struct widget *w = &sc->widgets[i];
+
+		log_msg("dump: widget %d type=%s pos=%d,%d size=%dx%d "
+			"title='%s' locale='%s' icon='%s' align=%d "
+			"norelief=%d nofocus=%d cases=%d",
+			w->id, widget_type_name(w->type), w->x, w->y, w->w,
+			w->h, w->title, w->locale_title, w->icon, w->align,
+			w->no_relief_string, w->no_focus, w->ncases);
+		for (j = 0; j < w->ncases; j++) {
+			const struct event_case *c = &w->cases[j];
+			int k;
+
+			log_msg("dump:   widget %d signal=%d "
+				"statements=%d do=%d", w->id, c->signal,
+				c->statements, c->ncommands);
+			for (k = 0; k < c->ncommands; k++) {
+				log_msg("dump:     widget %d signal=%d "
+					"do: %s", w->id, c->signal,
+					c->commands[k]);
 			}
 		}
-		free(text);
 	}
 }
 
@@ -373,6 +750,36 @@ static void draw_bevel(cairo_t *cr, int x, int y, int w, int h,
 	cairo_fill(cr);
 }
 
+static void draw_text(cairo_t *cr, int x, int y, int w, int h,
+	const char *text, int align, unsigned long color)
+{
+	PangoLayout *layout;
+	PangoFontDescription *font;
+	int tw;
+	int th;
+	double tx;
+
+	if (text == NULL || *text == '\0') {
+		return;
+	}
+	layout = pango_cairo_create_layout(cr);
+	font = pango_font_description_from_string("sans 11");
+	pango_layout_set_font_description(layout, font);
+	pango_layout_set_text(layout, text, -1);
+	pango_layout_get_pixel_size(layout, &tw, &th);
+	set_color(cr, color);
+	tx = x;
+	if (align == ALIGN_CENTER) {
+		tx = x + (w - tw) / 2.0;
+	} else if (align == ALIGN_RIGHT) {
+		tx = x + w - tw;
+	}
+	cairo_move_to(cr, tx, y + (h - th) / 2.0);
+	pango_cairo_show_layout(cr, layout);
+	pango_font_description_free(font);
+	g_object_unref(layout);
+}
+
 static void draw_frame(struct state *s, cairo_t *cr)
 {
 	struct colorset *cs = active_colorset(s);
@@ -383,30 +790,39 @@ static void draw_frame(struct state *s, cairo_t *cr)
 	cairo_rectangle(cr, 0, 0, s->width, s->height);
 	cairo_fill(cr);
 
-	for (i = 0; i < sc->nbuttons; i++) {
-		struct button *b = &sc->buttons[i];
-		int pressed = (sc->pressed_button == i + 1);
+	for (i = 0; i < sc->nwidgets; i++) {
+		struct widget *w = &sc->widgets[i];
+		const char *label = w->locale_title[0] != '\0' ?
+			w->locale_title : w->title;
+		int pressed = (sc->pressed_widget == w->id);
 
-		draw_bevel(cr, b->x, b->y, b->w, b->h, pressed,
-			cs->bg, cs->hilite, cs->shadow);
-
-		if (b->title[0] != '\0') {
-			PangoLayout *layout = pango_cairo_create_layout(cr);
-			PangoFontDescription *font;
-			int tw;
-			int th;
-
-			font = pango_font_description_from_string(
-				"sans 11");
-			pango_layout_set_font_description(layout, font);
-			pango_layout_set_text(layout, b->title, -1);
-			pango_layout_get_pixel_size(layout, &tw, &th);
-			set_color(cr, cs->fg);
-			cairo_move_to(cr, b->x + (b->w - tw) / 2.0,
-				b->y + (b->h - th) / 2.0);
-			pango_cairo_show_layout(cr, layout);
-			pango_font_description_free(font);
-			g_object_unref(layout);
+		switch (w->type) {
+		case WT_PUSHBUTTON:
+			draw_bevel(cr, w->x, w->y, w->w, w->h, pressed,
+				cs->bg, cs->hilite, cs->shadow);
+			draw_text(cr, w->x, w->y, w->w, w->h, label,
+				w->align != ALIGN_NONE ? w->align :
+				ALIGN_CENTER, cs->fg);
+			break;
+		case WT_ITEMDRAW:
+			draw_text(cr, w->x, w->y, w->w, w->h, label,
+				w->align, cs->fg);
+			break;
+		case WT_RECTANGLE:
+			/* Sunken separator: shadow top line, hilite below. */
+			set_color(cr, cs->shadow);
+			cairo_rectangle(cr, w->x, w->y, w->w,
+				w->h > 2 ? 1 : w->h);
+			cairo_fill(cr);
+			if (w->h <= 2) {
+				set_color(cr, cs->hilite);
+				cairo_rectangle(cr, w->x, w->y + 1, w->w, 1);
+				cairo_fill(cr);
+			}
+			break;
+		default:
+			/* Types beyond the P1-1 scope render as flat area. */
+			break;
 		}
 	}
 }
@@ -466,17 +882,47 @@ static void commit_frame(struct state *s)
 
 /* --- module output ---------------------------------------------------- */
 
-static void send_command(struct state *s)
+static struct widget *widget_by_id(struct state *s, int id)
 {
 	int i;
 
-	if (s->script.ncommands == 0) {
-		log_msg("no SingleClic command parsed");
+	for (i = 0; i < s->script.nwidgets; i++) {
+		if (s->script.widgets[i].id == id) {
+			return &s->script.widgets[i];
+		}
+	}
+	return NULL;
+}
+
+static void send_case_commands(struct state *s, struct widget *w, int signal)
+{
+	struct event_case *c = NULL;
+	int i;
+
+	for (i = 0; i < w->ncases; i++) {
+		if (w->cases[i].signal == signal) {
+			c = &w->cases[i];
+			break;
+		}
+	}
+	if (c == NULL) {
+		log_msg("widget %d: no case for signal %d", w->id, signal);
 		return;
 	}
-	for (i = 0; i < s->script.ncommands; i++) {
-		log_msg("sending: %s", s->script.commands[i]);
-		if (compat_send_text(s->to_fvwm, s->script.commands[i],
+	if (c->statements > 0) {
+		log_msg("widget %d signal %d: %d non-Do statement(s) not "
+			"executed yet (P1-4)", w->id, signal, c->statements);
+	}
+	for (i = 0; i < c->ncommands; i++) {
+		const char *command = c->commands[i];
+
+		if (*command == '$') {
+			log_msg("widget %d signal %d: variable command "
+				"pending P1-2: %s", w->id, signal, command);
+			continue;
+		}
+		log_msg("widget %d signal %d -> %s", w->id, signal, command);
+		if (compat_send_text(s->to_fvwm, command,
 		    s->window_context) < 0) {
 			log_msg("cannot write to compatd");
 		}
@@ -591,12 +1037,26 @@ static void pointer_motion(void *data, struct wl_pointer *pointer,
 	s->pointer_y = wl_fixed_to_double(sy);
 }
 
+static struct widget *widget_at(struct state *s, double x, double y)
+{
+	int i;
+
+	for (i = s->script.nwidgets - 1; i >= 0; i--) {
+		struct widget *w = &s->script.widgets[i];
+
+		if (x >= w->x && x < w->x + w->w &&
+		    y >= w->y && y < w->y + w->h) {
+			return w;
+		}
+	}
+	return NULL;
+}
+
 static void pointer_button(void *data, struct wl_pointer *pointer,
 	uint32_t serial, uint32_t time, uint32_t button, uint32_t button_state)
 {
 	struct state *s = data;
-	struct script *sc = &s->script;
-	int i;
+	struct widget *w;
 
 	(void)pointer;
 	(void)serial;
@@ -605,20 +1065,22 @@ static void pointer_button(void *data, struct wl_pointer *pointer,
 		return;
 	}
 	if (button_state == WL_POINTER_BUTTON_STATE_PRESSED) {
-		for (i = 0; i < sc->nbuttons; i++) {
-			struct button *b = &sc->buttons[i];
-			if (s->pointer_x >= b->x && s->pointer_x < b->x + b->w &&
-			    s->pointer_y >= b->y &&
-			    s->pointer_y < b->y + b->h) {
-				sc->pressed_button = i + 1;
-				commit_frame(s);
-				send_command(s);
-				break;
-			}
+		w = widget_at(s, s->pointer_x, s->pointer_y);
+		if (w != NULL) {
+			s->script.pressed_widget = w->id;
+			commit_frame(s);
 		}
 	} else {
-		sc->pressed_button = -1;
+		int pressed_id = s->script.pressed_widget;
+
+		s->script.pressed_widget = -1;
 		commit_frame(s);
+		if (pressed_id >= 0) {
+			w = widget_by_id(s, pressed_id);
+			if (w != NULL) {
+				send_case_commands(s, w, -1);
+			}
+		}
 	}
 }
 
@@ -876,9 +1338,30 @@ int main(int argc, char **argv)
 	}
 
 	parse_script(script_path, &s.script);
-	log_msg("script '%s': %dx%d, %d button(s), %d command(s)",
-		s.script.title, s.script.width, s.script.height,
-		s.script.nbuttons, s.script.ncommands);
+	{
+		int counts[WT_TYPE_COUNT] = { 0 };
+		int commands = 0;
+		int i;
+		int j;
+
+		for (i = 0; i < s.script.nwidgets; i++) {
+			counts[s.script.widgets[i].type]++;
+			for (j = 0; j < s.script.widgets[i].ncases; j++) {
+				commands += s.script.widgets[i].cases[j]
+					.ncommands;
+			}
+		}
+		log_msg("script '%s': %dx%d, %d widget(s) "
+			"(ItemDraw=%d PushButton=%d Rectangle=%d other=%d), "
+			"%d event command(s), %d init statement(s)",
+			s.script.title, s.script.width, s.script.height,
+			s.script.nwidgets, counts[WT_ITEMDRAW],
+			counts[WT_PUSHBUTTON], counts[WT_RECTANGLE],
+			s.script.nwidgets - counts[WT_ITEMDRAW] -
+			counts[WT_PUSHBUTTON] - counts[WT_RECTANGLE],
+			commands, s.script.init_statements);
+	}
+	dump_parse(&s.script);
 
 	module_handshake(&s, script_path);
 
@@ -919,10 +1402,15 @@ int main(int argc, char **argv)
 			long elapsed = now_ms() - s.started_ms;
 			long remaining = s.autotrigger_ms - elapsed;
 			if (remaining <= 0) {
-				log_msg("autotrigger: sending command");
-				s.script.pressed_button = 1;
-				commit_frame(&s);
-				send_command(&s);
+				log_msg("autotrigger: dispatching SingleClic");
+				if (s.script.nwidgets > 0) {
+					struct widget *w =
+						&s.script.widgets[0];
+
+					s.script.pressed_widget = w->id;
+					commit_frame(&s);
+					send_case_commands(&s, w, -1);
+				}
 				s.autotrigger_ms = -1;
 			} else if (remaining < timeout) {
 				timeout = (int)remaining;

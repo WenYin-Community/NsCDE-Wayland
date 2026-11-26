@@ -551,3 +551,8 @@ labwc 源码并做 Phase 0 复测，**根因已定位：旧 `rc.xml.in` 把 `<de
 - 待办：P1-1 块解析器 → P1-2 变量/求值 → P1-3 内建函数 → P1-4 命令集 →
   P1-5 控件（ItemDraw/Rectangle）→ P1-9 事件模型 → P1-10 `--args`；
   vendor 安装规则收尾；随后 InputForm/ExecDialog。
+- ✅ **P1-1（2026-11-26）**：块状态机（Init/Property/Case/标签/Begin-End）
+  落地；ActionForm 解析出 6 个正确类型控件（ItemDraw×3/PushButton×2/
+  Rectangle×1）与 2 条归属正确的 Do 命令（w4:1→`$Action1`、
+  w5:1→`$Action2`），`unknown_lines=0`；`NSCDE_WLV_DUMP=1` 可输出解析树；
+  Phase 0 验收回归通过。详见差距文档 §8。

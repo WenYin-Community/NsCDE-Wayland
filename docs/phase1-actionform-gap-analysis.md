@@ -171,3 +171,54 @@ compatd --vendor vendor --module .../fvwmscript-wl \
   `Quit` 与焦点行为。
 
 这两项在 P1-1..P1-10 完成后即可按同样方法逐项对齐。
+
+## 8. P1-1 实施结果（2026-11-26，已完成 ✅）
+
+**实现**：`fvwmscript-wl` 的解析器由逐行关键字匹配改为**块状态机**
+（`SEC_TOP`/`SEC_INIT`/`SEC_PROPS`/`SEC_MAIN`），包括：
+
+- `Begin/End` 深度栈（Init 块嵌套、事件体嵌套）；
+- `Init` 块语句计数（37 条）；
+- `Widget N` + `Property` 属性段：`Type`（15 种控件名映射）、`Position`、
+  `Size`、`Title`、`LocaleTitle`、`Icon`、`Font`、`Flags`
+  （NoReliefString/NoFocus/Left/Center/Right）；
+- `Case message of` + 标签解析（`SingleClic`=-1、`DoubleClic`=-2、数字信号号）；
+- `Do` 命令归属到「控件 + 信号号」：支持 `Do {…}`、`Do $var` 与跨行花括号；
+- 非 Do 指令（`SendSignal`/`Quit`/`If…`）按语句计数保留（执行留 P1-4）；
+- 渲染按类型区分：PushButton 浮雕+文字、ItemDraw 文字（对齐）、Rectangle
+  下沉分隔线；
+- 事件按控件分发：点击 → 该控件 `SingleClic` 的 Do 命令回发 compatd；
+- `NSCDE_WLV_DUMP=1` 输出完整解析树（控件/属性/信号/命令）。
+
+**实测证据**（headless labwc 0.20.2）：
+
+```
+dump: title='Question' size=400x134 colorset=22 gettext=1 init_statements=37 unknown_lines=0
+dump: widgets=6 ItemDraw=3 PushButton=2 Rectangle=1 other=0 event_commands=2
+dump: widget 4 type=PushButton pos=16,94 size=96x1 locale='OK' align=2 norelief=1 cases=2
+dump:   widget 4 signal=-1 statements=2 do=0
+dump:   widget 4 signal=1 statements=0 do=1
+dump:     widget 4 signal=1 do: $Action1
+dump: widget 5 type=PushButton pos=288,94 size=96x1 locale='Cancel' align=2 cases=2
+dump:     widget 5 signal=1 do: $Action2
+```
+
+- 6 控件类型全部正确（ItemDraw×3、PushButton×2、Rectangle×1），
+  `unknown_lines=0`，`Colorset 22` 正确解析；
+- 2 条 Do 命令归属正确：widget 4 / signal 1 → `$Action1`，
+  widget 5 / signal 1 → `$Action2`；
+- 截图确认：背景/分隔线/OK/Cancel 文字按类型渲染；
+- Phase 0 验收回归通过（`make test-compat`：`RESULT: phase 0 all checks passed`）。
+
+**P1-1 后的已知限制**（后续项）：
+
+| 现象 | 归属 |
+|---|---|
+| 按钮高度 1px（`Size 96 0` 未按字体自动增高） | P1-6 |
+| 文本统一 sans 11，未用脚本 Font（`xft:::pixelsize=15`） | P1-7 |
+| Widget 3 图标 `NsCDE/Question.xpm` 未绘制 | P1-8 |
+| Init 未执行：标题/正文为空、位置未调整 | P1-2/P1-3/P1-4 |
+| `SendSignal`/`Quit`/`Key` 未执行，点击 SingleClic 只回发 Do | P1-4/P1-9 |
+| `Do $Action1` 变量未展开（当前仅记录 pending） | P1-2 |
+| 脚本参数未传递（`GetScriptArgument`） | P1-10 |
+
