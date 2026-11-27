@@ -83,7 +83,9 @@ grep -q "fvwmbuttons: applet 'FpLite' in FpLite" "$RUNTIME/run.log" ||
 	fail "FpLite not placed in its WSM-area slot"
 grep -q 'applet: embedded via wl_subsurface' "$RUNTIME/run.log" ||
 	fail "applet subsurface missing"
-grep -E 'fvwmbuttons:|embedded' "$RUNTIME/run.log" | sed 's/^/  /'
+grep -q 'pclock: Btn1 clock at' "$RUNTIME/run.log" ||
+	fail "pclock was not placed in the empty Btn1 swallow slot"
+grep -E 'fvwmbuttons:|embedded|pclock:' "$RUNTIME/run.log" | sed 's/^/  /'
 
 echo "== screenshot =="
 python3 - "$RUNTIME/shot.png" <<'PY' || fail "layout pixels wrong"
@@ -113,6 +115,17 @@ for y in range(top + 17, top + 77):
         r, g, b = px[x, y]
         if (r, g, b) != face and (r, g, b) != button_bg:
             launcher += 1
+# Btn1 (pclock) must not stay black: the empty swallow slot used to
+# paint pressColorset 24 (a pixmap colorset with no bg colour).
+black = 0
+for y in range(top + 17, top + 77):
+    for x in range(132 + 22, 132 + 84):
+        r, g, b = px[x, y]
+        if r < 20 and g < 20 and b < 20:
+            black += 1
+if black > 300:
+    print('Btn1 clock slot is black (%d)' % black, file=sys.stderr)
+    sys.exit(1)
 if inset < 1015 * 50:
     print('panel content background missing (%d)' % inset, file=sys.stderr)
     sys.exit(1)

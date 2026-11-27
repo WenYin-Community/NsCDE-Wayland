@@ -5,6 +5,8 @@
  */
 
 #ifndef NSCDE_FB_LAYOUT_H
+
+#include <cairo/cairo.h>
 #define NSCDE_FB_LAYOUT_H
 
 struct fb_node {
@@ -30,5 +32,22 @@ void fb_layout_free(struct fb_node *node);
 
 int fb_layout_run(const char *const *lines, int nlines, int screen_w,
 	int screen_h);
+
+/* Fill the FvwmButtons color table (Pixel values, 0xRRGGBB). */
+void fb_set_colorset(int index, unsigned long fg, unsigned long bg,
+	unsigned long hilite, unsigned long shadow);
+
+/* Render the ported button tree into a cairo target using the original
+ * draw.c logic. origin_x/origin_y offset the panel content. */
+void fb_render(cairo_t *cr, int origin_x, int origin_y);
+
+/* Draw an image file (PNG/XPM via gdk-pixbuf) scaled into the given
+ * rectangle. Returns 0 on success. */
+int fb_draw_picture(cairo_t *cr, const char *path, int x, int y, int w,
+	int h);
+
+/* Load an image file scaled to w x h as a cairo surface (caller owns
+ * it). Returns NULL when the file cannot be loaded. */
+cairo_surface_t *fb_load_picture(const char *path, int w, int h);
 
 #endif /* NSCDE_FB_LAYOUT_H */

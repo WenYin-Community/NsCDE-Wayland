@@ -7,16 +7,23 @@ fb_inc = include_directories(
 fb_lib = static_library('compat-fvwmbuttons',
   [
     'shim.c',
+    'render-shim.c',
+    'render-support.c',
     'layout.c',
     '../vendor/fvwm3/FvwmButtons/parse.c',
     '../vendor/fvwm3/FvwmButtons/button.c',
     '../vendor/fvwm3/FvwmButtons/misc.c',
+    '../vendor/fvwm3/FvwmButtons/draw.c',
+    '../vendor/fvwm3/FvwmButtons/icons.c',
   ],
   include_directories : fb_inc,
   c_args : ['-D_GNU_SOURCE'],
   dependencies : [
     dependency('freetype2'),
     dependency('fontconfig'),
+    dependency('cairo'),
+    dependency('pangocairo'),
+    dependency('gdk-pixbuf-2.0'),
     compat_parser_dep,
   ],
 )

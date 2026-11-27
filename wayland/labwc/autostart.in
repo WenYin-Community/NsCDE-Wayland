@@ -41,7 +41,13 @@ if [ -x "@BINDIR@/compatd" ] && [ -x "@BINDIR@/fvwmscript-wl" ]; then
 fi
 if [ -x "@BINDIR@/nscde-paneld" ] && [ -d "@DATADIR@/vendor/nscde/data" ]; then
    "@BINDIR@/nscde-paneld" --vendor "@DATADIR@/vendor" \
+      --fvwmconf "@DATADIR@/vendor/nscde/data/fvwm/FrontPanel.fvwm3.fvwmconf" \
       --frontpanel "@DATADIR@/vendor/nscde/data/defaults/FrontPanel.actions" \
+      --applet "@DATADIR@/vendor/nscde/lib/scripts/MonthDayApplet" \
+      --applet "@DATADIR@/vendor/nscde/lib/scripts/CheckMailApplet" \
+      --applet "@DATADIR@/vendor/nscde/lib/scripts/WSM-4" \
+      --applet-args "4 2 2" \
+      --applet "@DATADIR@/vendor/nscde/lib/scripts/FpLite" \
       --sni &
 fi
 WALLPAPER_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/nscde-wayland/wallpapers"

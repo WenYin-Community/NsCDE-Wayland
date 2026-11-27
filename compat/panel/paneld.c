@@ -24,6 +24,7 @@
 #include <pango/pangocairo.h>
 #include <fcntl.h>
 #include <linux/memfd.h>
+#include <math.h>
 #include <poll.h>
 #include <stdarg.h>
 #include <stdint.h>
@@ -111,9 +112,16 @@ struct panel {
 	/* FrontPanel.actions / Subpanels.actions */
 	struct fp_config fp;
 	int fp_loaded;
+	struct compat_config cfg;
+	int cfg_loaded;
 	struct fb_node *fb_root;
 	int fb_loaded;
 	int fb_x0;
+	int btn1_taken;
+	int clock_enabled;
+	int clock_x, clock_y, clock_w, clock_h;
+	long clock_last;
+	cairo_surface_t *clock_dial;
 	cairo_surface_t *button_icons[FP_MAX_BUTTONS];
 	int button_x[FP_MAX_BUTTONS];
 	int button_origin_x;
@@ -713,6 +721,8 @@ static void draw_fb_panel(struct panel *p, cairo_t *cr)
 	}
 }
 
+static void draw_clock(struct panel *p, cairo_t *cr);
+
 static void draw_panel(struct panel *p)
 {
 	cairo_surface_t *image;
@@ -723,25 +733,13 @@ static void draw_panel(struct panel *p)
 		CAIRO_FORMAT_ARGB32, p->width, p->height, stride);
 	cr = cairo_create(image);
 	if (p->fb_loaded && p->fb_root != NULL) {
-		/* The FvwmButtons panel is a centered 1015x79 window. */
+		/* Original FvwmButtons drawing (draw.c) on a transparent
+		 * layer; the panel content is a centered 1015x79 box. */
 		cairo_set_operator(cr, CAIRO_OPERATOR_CLEAR);
 		cairo_paint(cr);
 		cairo_set_operator(cr, CAIRO_OPERATOR_OVER);
-		cairo_set_source_rgb(cr, 0x99 / 255.0, 0x99 / 255.0,
-			0x99 / 255.0);
-		cairo_rectangle(cr, p->fb_x0, 0, p->fb_root->w,
-			p->fb_root->h);
-		cairo_fill(cr);
-		cairo_set_source_rgb(cr, 0xd2 / 255.0, 0xd2 / 255.0,
-			0xd3 / 255.0);
-		cairo_rectangle(cr, p->fb_x0, 0, p->fb_root->w, 2);
-		cairo_fill(cr);
-		cairo_set_source_rgb(cr, 0x4f / 255.0, 0x4f / 255.0,
-			0x50 / 255.0);
-		cairo_rectangle(cr, p->fb_x0, p->fb_root->h - 2,
-			p->fb_root->w, 2);
-		cairo_fill(cr);
-		draw_fb_panel(p, cr);
+		fb_render(cr, p->fb_x0, 0);
+		draw_clock(p, cr);
 	} else {
 		/* CDE Face colour */
 		cairo_set_source_rgb(cr, 0x99 / 255.0, 0x99 / 255.0,
@@ -859,6 +857,33 @@ static struct fb_node *fb_hit_node(struct fb_node *n, int x, int y)
 	return NULL;
 }
 
+static void expand_cfg_text(struct panel *p, char *text, size_t size)
+{
+	char out[1024];
+
+	if (!p->cfg_loaded || text == NULL || *text == '\0') {
+		return;
+	}
+	config_expand(&p->cfg, text, out, sizeof(out));
+	snprintf(text, size, "%s", out);
+}
+
+static void expand_fp_text(struct panel *p)
+{
+	int i;
+	int j;
+
+	for (i = 0; i < p->fp.nsubpanels; i++) {
+		struct fp_subpanel *sp = &p->fp.subpanels[i];
+
+		expand_cfg_text(p, sp->name, sizeof(sp->name));
+		for (j = 0; j < sp->nentries; j++) {
+			expand_cfg_text(p, sp->entries[j].title,
+				sizeof(sp->entries[j].title));
+		}
+	}
+}
+
 static void place_applets_fb(struct panel *p)
 {
 	int i;
@@ -882,6 +907,9 @@ static void place_applets_fb(struct panel *p)
 		if (id == NULL) {
 			continue;
 		}
+		if (strcmp(id, "Btn1") == 0) {
+			p->btn1_taken = 1;
+		}
 		node = fb_find_id(p->fb_root, id);
 		if (node == NULL) {
 			continue;
@@ -897,6 +925,119 @@ static void place_applets_fb(struct panel *p)
 		log_msg("fvwmbuttons: applet '%s' in %s at %d,%d",
 			slot->name, id, slot->x, slot->y);
 	}
+}
+
+/* --- pclock (Btn1) -----------------------------------------------------
+ * Cairo port of NsCDE's X11 pclock: Fpclock.xpm dial with filled
+ * triangle hands. Geometry follows pclock Graphics.c UpdateClock (the
+ * same formula the retired GTK port used): hour pi/6*h + pi/360*m,
+ * minute pi/30*m, second pi/30*s, hand width 4, lengths 16/22/22. */
+
+static void clock_hand(cairo_t *cr, double cx, double cy, double scale,
+	double angle, double len)
+{
+	double wsa = 4.0 * sin(angle);
+	double wca = 4.0 * cos(angle);
+	double tipx = cx + len * scale * sin(angle);
+	double tipy = cy - len * scale * cos(angle);
+	double b1x = cx + (-wsa + wca) * scale;
+	double b1y = cy + (wca + wsa) * scale;
+	double b2x = cx + (-wsa - wca) * scale;
+	double b2y = cy + (wca - wsa) * scale;
+
+	cairo_move_to(cr, tipx, tipy);
+	cairo_line_to(cr, b1x, b1y);
+	cairo_line_to(cr, b2x, b2y);
+	cairo_close_path(cr);
+	cairo_fill(cr);
+}
+
+static void draw_clock(struct panel *p, cairo_t *cr)
+{
+	double cx;
+	double cy;
+	double scale;
+	double angle;
+	time_t t;
+	struct tm tm;
+	int h;
+	int m;
+	int s;
+
+	if (!p->clock_enabled) {
+		return;
+	}
+	cx = p->clock_x + p->clock_w / 2.0;
+	cy = p->clock_y + p->clock_h / 2.0;
+	scale = (p->clock_w < p->clock_h ? p->clock_w : p->clock_h) / 64.0;
+	cairo_save(cr);
+	if (p->clock_dial != NULL) {
+		cairo_set_source_surface(cr, p->clock_dial, p->clock_x,
+			p->clock_y);
+		cairo_paint(cr);
+	} else {
+		cairo_set_source_rgb(cr, 0x99 / 255.0, 0x99 / 255.0,
+			0x99 / 255.0);
+		cairo_rectangle(cr, p->clock_x, p->clock_y, p->clock_w,
+			p->clock_h);
+		cairo_fill(cr);
+	}
+	t = time(NULL);
+	localtime_r(&t, &tm);
+	h = tm.tm_hour % 12;
+	m = tm.tm_min;
+	s = tm.tm_sec;
+	cairo_set_source_rgb(cr, 0, 0, 0);
+	clock_hand(cr, cx, cy, scale, M_PI / 6.0 * h + M_PI / 360.0 * m,
+		16.0);
+	clock_hand(cr, cx, cy, scale, M_PI / 30.0 * m, 22.0);
+	angle = M_PI / 30.0 * s;
+	cairo_set_source_rgb(cr, 0xc0 / 255.0, 0, 0);
+	cairo_set_line_width(cr, 1.0);
+	cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND);
+	cairo_move_to(cr, cx, cy);
+	cairo_line_to(cr, cx + 22.0 * scale * sin(angle),
+		cy - 22.0 * scale * cos(angle));
+	cairo_stroke(cr);
+	cairo_restore(cr);
+}
+
+static void setup_clock(struct panel *p)
+{
+	char path[4096];
+	struct fb_node *node;
+	int size;
+
+	if (!p->fb_loaded || p->fb_root == NULL || p->btn1_taken) {
+		return;
+	}
+	node = fb_find_id(p->fb_root, "Btn1");
+	if (node == NULL) {
+		return;
+	}
+	size = node->w < node->h ? node->w : node->h;
+	if (size > 64) {
+		size = 64;
+	}
+	size -= 2;
+	if (size < 16) {
+		return;
+	}
+	p->clock_x = p->fb_x0 + node->x + (node->w - size) / 2;
+	p->clock_y = node->y + (node->h - size) / 2;
+	p->clock_w = size;
+	p->clock_h = size;
+	snprintf(path, sizeof(path), "%s/icons/NsCDE/Fpclock.xpm",
+		getenv("NSCDE_DATADIR") != NULL ?
+		getenv("NSCDE_DATADIR") : "");
+	p->clock_dial = fb_load_picture(path, size, size);
+	if (p->clock_dial == NULL) {
+		log_msg("pclock: cannot load %s", path);
+	}
+	p->clock_enabled = 1;
+	p->clock_last = (long)time(NULL);
+	log_msg("pclock: Btn1 clock at %d,%d %dx%d", p->clock_x,
+		p->clock_y, p->clock_w, p->clock_h);
 }
 
 static void handle_fb_node(struct panel *p, struct fb_node *node)
@@ -1593,6 +1734,21 @@ int main(int argc, char **argv)
 		size_t n;
 
 		memset(&cfg, 0, sizeof(cfg));
+		{
+			int ci;
+
+			fb_set_colorset(1, 0xffffff, 0x999999, 0xd2d2d3,
+				0x4f4f50);
+			for (ci = 0; ci < 256; ci++) {
+				if (p.colorsets[ci].defined) {
+					fb_set_colorset(ci,
+						p.colorsets[ci].fg,
+						p.colorsets[ci].bg,
+						p.colorsets[ci].hilite,
+						p.colorsets[ci].shadow);
+				}
+			}
+		}
 		if (config_load(&cfg, vendor) == 0 &&
 		    config_load_extra(&cfg, fvwmconf_path) == 0) {
 			n = config_panel_lines(&cfg, &lines);
@@ -1629,8 +1785,12 @@ int main(int argc, char **argv)
 				subpanels_path = sub_default;
 			}
 		}
+		if (!p.cfg_loaded && config_load(&p.cfg, vendor) == 0) {
+			p.cfg_loaded = 1;
+		}
 		fp_config_load(&p.fp, frontpanel_path, subpanels_path);
 		p.fp_loaded = 1;
+		expand_fp_text(&p);
 		log_msg("frontpanel: %d button(s), %d subpanel(s)",
 			p.fp.nbuttons, p.fp.nsubpanels);
 	}
@@ -1721,6 +1881,7 @@ int main(int argc, char **argv)
 			p.fb_x0 = 0;
 		}
 		place_applets_fb(&p);
+		setup_clock(&p);
 	}
 
 	/* panel background */
@@ -1779,6 +1940,14 @@ int main(int argc, char **argv)
 			}
 		}
 		now = now_ms();
+		if (p.clock_enabled) {
+			long sec = (long)time(NULL);
+
+			if (sec != p.clock_last) {
+				p.clock_last = sec;
+				refresh_panel(&p);
+			}
+		}
 		if (p.sni != NULL) {
 			sni_host_iterate(p.sni);
 			if (sni_host_take_dirty(p.sni)) {

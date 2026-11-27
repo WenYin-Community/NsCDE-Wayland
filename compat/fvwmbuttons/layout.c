@@ -16,10 +16,15 @@
 #include "libs/fvwmlib.h"
 #include "FvwmButtons.h"
 #include "parse.h"
+#include "draw.h"
 #include "layout.h"
 
 extern int screen, dpw, dph;
 extern int Width, Height;
+extern void RecursiveLoadData(button_info *, int *, int *);
+extern void fb_set_draw_target(cairo_t *cr, int origin_x, int origin_y);
+extern colorset_t *Colorset;
+extern int nColorsets;
 extern void fb_set_config_lines(char **lines, int n);
 
 /*
@@ -108,7 +113,7 @@ static void print_container(container_info *c, int depth)
 			b->flags.b_Action ? " action" : "",
 			b->flags.b_Swallow ? " swallow" : "",
 			b->icon_file != NULL ? b->icon_file : "-");
-		if (b->c != NULL) {
+		if (b->flags.b_Container && b->c != NULL) {
 			print_container(b->c, depth + 1);
 		}
 	}
@@ -144,8 +149,28 @@ static button_info *fb_parse_internal(const char *const *lines, int nlines,
 	ParseConfiguration(UberButton);
 	ShuffleButtons(UberButton);
 	NumberButtons(UberButton);
+	{
+		int maxx = 0;
+		int maxy = 0;
+
+		RecursiveLoadData(UberButton, &maxx, &maxy);
+	}
 	SetButtonSize(UberButton, UberButton->c->num_columns,
 		UberButton->c->num_rows);
+	{
+		/* Swallow buttons keep b_Hangon set until the swallowed
+		 * window appears (which needs X11). Without Xwayland the
+		 * window never comes, and draw.c would paint the pressed
+		 * Pixmap colorset, which has no background colour. Drop
+		 * the flag so the button Colorset is used instead. */
+		button_info *ub = UberButton;
+		button_info *b = NULL;
+		int button = -1;
+
+		while (NextButton(&ub, &b, &button, 1)) {
+			b->flags.b_Hangon = 0;
+		}
+	}
 	return UberButton;
 }
 
@@ -251,6 +276,59 @@ int fb_layout_build(const char *const *lines, int nlines, int screen_w,
 	snprintf((*out)->id, sizeof((*out)->id), "FrontPanel");
 	(*out)->children = build_children(ub->c, &(*out)->nchildren);
 	return 0;
+}
+
+void fb_set_colorset(int index, unsigned long fg, unsigned long bg,
+	unsigned long hilite, unsigned long shadow)
+{
+	if (index < 0 || index >= 256) {
+		return;
+	}
+	if (Colorset == NULL) {
+		Colorset = calloc(256, sizeof(colorset_t));
+		nColorsets = 256;
+		if (Colorset == NULL) {
+			return;
+		}
+	}
+	Colorset[index].fg = fg;
+	Colorset[index].bg = bg;
+	Colorset[index].hilite = hilite;
+	Colorset[index].shadow = shadow;
+	Colorset[index].pixmap = None;
+}
+
+void fb_render(cairo_t *cr, int origin_x, int origin_y)
+{
+	button_info *b = NULL;
+	int button = -1;
+	int cset;
+
+	if (cr == NULL || UberButton == NULL) {
+		return;
+	}
+	fb_set_draw_target(cr, origin_x, origin_y);
+	cset = UberButton->c->flags.b_Colorset ?
+		UberButton->c->colorset : -1;
+	if (cset >= 0 && Colorset != NULL) {
+		cairo_set_source_rgb(cr,
+			((Colorset[cset].bg >> 16) & 0xff) / 255.0,
+			((Colorset[cset].bg >> 8) & 0xff) / 255.0,
+			(Colorset[cset].bg & 0xff) / 255.0);
+	} else {
+		cairo_set_source_rgb(cr, 0x99 / 255.0, 0x99 / 255.0,
+			0x99 / 255.0);
+	}
+	cairo_rectangle(cr, origin_x, origin_y, UberButton->c->width,
+		UberButton->c->height);
+	cairo_fill(cr);
+	{
+		button_info *ub = UberButton;
+
+		while (NextButton(&ub, &b, &button, 1)) {
+			RedrawButton(b, DRAW_ALL, NULL);
+		}
+	}
 }
 
 void fb_layout_free(struct fb_node *node)

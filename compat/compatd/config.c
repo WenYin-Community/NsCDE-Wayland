@@ -52,6 +52,22 @@ static void strip_quotes(char *s)
 	}
 }
 
+static void unescape_value(char *s)
+{
+	char *r = s;
+	char *w = s;
+
+	while (*r != '\0') {
+		if (*r == '\\' && (r[1] == '"' || r[1] == '\\')) {
+			r++;
+			*w++ = *r++;
+		} else {
+			*w++ = *r++;
+		}
+	}
+	*w = '\0';
+}
+
 static void set_string(char *dst, size_t dstsz, const char *value)
 {
 	snprintf(dst, dstsz, "%s", value);
@@ -587,6 +603,7 @@ static void handle_line(struct compat_config *cfg, char *line,
 			snprintf(value, sizeof(value), "%s", rest);
 			config_expand(cfg, value, expanded, sizeof(expanded));
 			strip_quotes(expanded);
+			unescape_value(expanded);
 			config_info_set(cfg, key, expanded);
 		}
 		return;
