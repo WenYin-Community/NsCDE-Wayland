@@ -1,0 +1,32 @@
+#
+# P4-6 applet click test: clicking the widget changes its title.
+#
+WindowTitle {Applet Click Test}
+WindowSize 120 60
+Colorset 22
+
+Init
+Begin
+End
+
+Widget 1
+   Property
+   Position 0 0
+   Size 120 60
+   Type Rectangle
+End
+
+Widget 2
+   Property
+   Position 10 10
+   Size 100 40
+   Type ItemDraw
+   Flags NoReliefString Left
+   Title {Click target}
+   Main
+      Case message of
+      SingleClic :
+      Begin
+         ChangeTitle 2 {CLICK-OK}
+      End
+End

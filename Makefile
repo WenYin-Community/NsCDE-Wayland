@@ -131,6 +131,7 @@ test-compat: compat
 	compat/test/p4-3-toplevel.sh
 	compat/test/p4-4-sni.sh
 	compat/test/p4-5-wallpaper.sh
+	compat/test/p4-6-applet-click.sh
 	compat/test/p5-1-commands.sh
 	compat/test/p5-2-session.sh
 	compat/test/scripts-interact.sh

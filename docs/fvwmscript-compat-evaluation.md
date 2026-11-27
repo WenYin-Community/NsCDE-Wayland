@@ -882,3 +882,12 @@ labwc 源码并做 Phase 0 复测，**根因已定位：旧 `rc.xml.in` 把 `<de
   parser 全局而固定使用 repr 行。验证：**33 项全绿**（含 ExecDialog
   历史、`$[...]` 展开、算术/键绑定等回归）+ **交互矩阵 39/39
   dispatched**。
+- ✅ **P4-6（2026-11-27）**：**嵌入式 applet 点击转发**。paneld 的
+  pointer 命中面板时先判定 applet slot 矩形，转发到
+  `fvwm_applet_click()`（控件命中→事件 case 派发），并重绘该 applet 的
+  subsurface；测试钩子 `NSCDE_PANEL_AUTOCLICK_APPLET` 在指定 slot 中心
+  模拟点击。验收 `compat/test/p4-6-applet-click.sh`：合成 applet 的
+  SingleClic case 执行 `ChangeTitle 2 {CLICK-OK}`，日志出现
+  `applet autoclick slot 0` 与标题变更。已知限制不变：applet 内
+  PopupMenu 仍不能用 xdg_popup（layer surface 非 xdg_surface）。
+  `make test-compat` 扩至 **34 项全绿**。

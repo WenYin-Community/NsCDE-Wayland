@@ -38,7 +38,8 @@
   运行时，可加载多个真实 applet（MonthDayApplet/FpLite/WSM 已验证），
   读取 `Colorset.fvwmconf` 并注入 NSCDE 环境；`actions.c` 解析
   FrontPanel.actions（24 按钮）与 Subpanels.actions（20 组），渲染
-  图标按钮条、点击打开子面板并执行条目命令（Phase 4 P4-2）；
+  图标按钮条、点击打开子面板并执行条目命令（Phase 4 P4-2）；子面板
+  条目图标（P4-2/FP-11）；面板点击转发到嵌入式 applet（P4-6）；
   `sni.c` 提供 StatusNotifierWatcher+Host 托盘（P4-4）；
 - `compat/proto/`：fvwm3 模块协议库（字节级兼容，双向 framing 不同：
   模块→fvwm 为文本帧，fvwm→模块为数据包）；
@@ -76,7 +77,7 @@
 ```sh
 make                                      # 模板替换 → build/
 make compat                               # 兼容层：meson + ninja
-make test-compat                          # 全量验收（33 项，headless labwc）
+make test-compat                          # 全量验收（34 项，headless labwc）
 make install DESTDIR=/tmp/nscde-stage     # 分阶段安装（含 compat 二进制 + vendor/nscde）
 ```
 

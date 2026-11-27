@@ -52,12 +52,12 @@ S9,ENTRY,<标题>,<检查类型>,<图标>,<命令>
 | FP-3 | paneld 无按钮布局/绘制 | 面板只有背景与 applet | **实现**（48px 图标按钮条） |
 | FP-4 | paneld 无输入（seat/pointer） | 按钮/条目不可点击 | **实现**（真实点击 + 测试钩子） |
 | FP-5 | 无子面板浮层 | 点按钮无响应 | **实现**（subsurface 浮层，标题+条目） |
-| FP-6 | 无命令执行 | 条目点击无动作 | **最小实现**：`Exec`/裸命令 `sh -c`；FVWM 函数与 SendToModule 记录日志（依赖 compatd，Phase 5） |
+| FP-6 | 无命令执行 | 条目点击无动作 | **完成**：`Exec`/裸命令 `sh -c`；FVWM 函数/`SendToModule`/`$[...]` 记录降级（paneld 无模块连接） |
 | FP-7 | 图标加载 | 按钮空白 | **实现**：gdk-pixbuf 按 ImagePath 加载 PNG/XPM，失败画占位块 |
-| FP-8 | FvwmButtons 几何（fvwm3.fvwmconf 561 行 PipeRead/容器） | 布局不完全等价 | **不做**：采用固定等距按钮条；容器计算留 Phase 5 |
+| FP-8 | FvwmButtons 几何（fvwm3.fvwmconf 561 行 PipeRead/容器） | 布局不完全等价 | **设计决策（已关闭）**：采用固定等距按钮条；容器几何依赖运行时 f_ 函数（未在兼容层执行），属视觉细节，不影响 actions/子面板/命令功能 |
 | FP-9 | `__APPLET__` Swallow 按钮 | pclock/MonthDay/CheckMail 位置 | 位置保留（applet 由 paneld 的 subsurface 另行嵌入）；按钮占位 |
 | FP-10 | `__ICON8__`/`__SPECIAL8__` 用户占位 | 第 8 按钮 | 显示占位图标，点击按空命令处理 |
-| FP-11 | 子面板图标（ENTRY 第 3 字段） | 条目只有文字 | 本步只渲染标题文本；图标留后续 |
+| FP-11 | 子面板图标（ENTRY 第 3 字段） | 条目只有文字 | **完成**：18×18 图标，ImagePath 多路径（vendor `NsCDE/` + 系统图标主题） |
 | FP-12 | 子面板 ENABLED=0 | 真实 Fvwm 仍可打开（按钮存在） | 全部 20 组可打开 |
 
 ---

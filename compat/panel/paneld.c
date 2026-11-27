@@ -149,6 +149,8 @@ struct panel {
 
 	/* headless interaction hook */
 	int autoclick_ms;
+	int autoclick_applet;
+	int autoclick_applet_done;
 	int autoclick_btn;
 	int autoclick_entry;
 	int autoclick_done;
@@ -938,6 +940,25 @@ static void handle_click(struct panel *p, struct wl_surface *surface,
 	if (surface != p->panel_surface) {
 		return;
 	}
+	for (i = 0; i < p->napplets; i++) {
+		struct applet_slot *slot = &p->applets[i];
+
+		if (slot->core == NULL) {
+			continue;
+		}
+		if (x >= slot->x && x < slot->x + slot->w &&
+		    y >= slot->y && y < slot->y + slot->h) {
+			if (fvwm_applet_click(slot->core,
+			    (int)(x - slot->x), (int)(y - slot->y))) {
+				log_msg("applet click '%s' at %d,%d",
+					slot->name, (int)(x - slot->x),
+					(int)(y - slot->y));
+				draw_applet(p, slot);
+				commit_applet(slot);
+			}
+			return;
+		}
+	}
 	if (p->sni != NULL) {
 		int n = sni_host_count(p->sni);
 
@@ -1235,9 +1256,13 @@ int main(int argc, char **argv)
 		{
 			const char *ac_tray = getenv(
 				"NSCDE_PANEL_AUTOCLICK_TRAY");
+			const char *ac_applet = getenv(
+				"NSCDE_PANEL_AUTOCLICK_APPLET");
 
 			p.autoclick_tray = ac_tray != NULL ? atoi(ac_tray) :
 				-1;
+			p.autoclick_applet = ac_applet != NULL ?
+				atoi(ac_applet) : -1;
 		}
 		p.autoclick_ms = ac_ms != NULL ? atoi(ac_ms) : 900;
 		p.autoclick_btn = ac_btn != NULL ? atoi(ac_btn) : -1;
@@ -1429,6 +1454,22 @@ int main(int argc, char **argv)
 					p.autoclick_tray);
 				sni_host_activate(p.sni, p.autoclick_tray);
 				p.autoclick_tray = -1;
+			}
+		}
+		if (p.autoclick_applet >= 0 && !p.autoclick_applet_done &&
+		    now - p.started_ms >= p.autoclick_ms &&
+		    p.autoclick_applet < p.napplets) {
+			struct applet_slot *slot =
+				&p.applets[p.autoclick_applet];
+
+			p.autoclick_applet_done = 1;
+			if (slot->core != NULL &&
+			    fvwm_applet_click(slot->core, slot->w / 2,
+			    slot->h / 2)) {
+				log_msg("applet autoclick slot %d '%s'",
+					p.autoclick_applet, slot->name);
+				draw_applet(&p, slot);
+				commit_applet(slot);
 			}
 		}
 		if (p.fp_loaded && !p.autoclick_done &&
