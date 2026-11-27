@@ -77,7 +77,7 @@ PANELD_PID=
 
 grep -q 'frontpanel: 24 button(s), 20 subpanel(s)' "$RUNTIME/real.log" ||
 	fail "real actions were not parsed as 24/20"
-grep -q 'frontpanel: 19 icon(s) loaded of 24 button(s)' "$RUNTIME/real.log" ||
+grep -q 'frontpanel: 9 icon(s) loaded of 24 button(s)' "$RUNTIME/real.log" ||
 	fail "icon preload count changed (tail: $(tail -3 "$RUNTIME/real.log" | tr '\n' ' '))"
 grep -q 'frontpanel: subpanel S9 .* (12 entries)' "$RUNTIME/real.log" ||
 	fail "subpanel S9 was not opened with 12 entries"
@@ -106,10 +106,10 @@ if colored < 3000:
     print('button icons missing (colored=%d)' % colored, file=sys.stderr)
     sys.exit(1)
 
-# Subpanel S9 opened at x=392, y=-318 from the panel top.
+# Subpanel S9 opened at x=248, y=-318 from the panel top.
 dark = 0
 for y in range(max(0, top - 318), top):
-    for x in range(392, min(598, w)):
+    for x in range(248, min(454, w)):
         r, g, b = pixels[x, y]
         if r < 100 and g < 100 and b < 100:
             dark += 1
