@@ -18,7 +18,7 @@ compositor:
   public protocols (wlr-foreign-toplevel, ext-workspace-v1,
   layer-shell) and signals.
 
-## Architecture (planned)
+## Architecture
 
 ```
 login manager → nscde-wayland (bash) → labwc -C <conf>
@@ -53,36 +53,46 @@ been removed; that approach is superseded by this port.
 
 ## Current state
 
-**Phase 0 PoC passed** (2026-11-26): `compatd` spawns the Wayland-native
-`fvwmscript-wl` module with the classic fvwm module handshake, serves
-the config dump from vendored NsCDE data, and executes the `Do{}`
-commands it sends back. The ext-workspace re-test proved labwc exposes
-all four configured desktops (the old "single workspace" observation
-was caused by `<desktops>` being nested inside `<core>` in our rc.xml —
-fixed).
+**Phase 0-5 complete** (2026-11-27). The compatibility layer runs all 39
+vendored NsCDE FvwmScript scripts unmodified on stock labwc:
 
-Working today:
+- `compatd` service surface: module spawning with the fvwm3 argv-pipe
+  handshake, `M_CONFIG_INFO` synthesis, FVWM command subset
+  (Exec/Module/Read/PipeRead/Style/InfoStore/Schedule/Restart/…),
+  script-to-script IPC (LaunchScript/SendToScript/ReceivFromScript),
+  ext-workspace → `M_NEW_DESK`, wlr-foreign-toplevel window-list push;
+- `fvwmscript-wl`: vendored `script.y`/`scanner.l` parser, **native
+  Bloc/Instr dispatch** (control flow/Set/Do/SendSignal parameter-level;
+  property commands fall back to one repr line), all widgets, xdg_popup
+  PopupMenu, gettext catalogs, Init/PeriodicTasks (1 s);
+- `nscde-paneld`: layer-shell FrontPanel with in-process applets
+  (wl_subsurface), FrontPanel.actions (24 buttons) + Subpanels.actions
+  (20 panels), entry icons and command execution, SNI watcher+host tray,
+  applet click forwarding;
+- `nscde-wallpaper`: per-desk background client driven by
+  ext-workspace;
+- session integration: autostart starts standby compatd, paneld and the
+  conditional wallpaper client; `make install` installs the four compat
+  binaries and the full `vendor/nscde` tree; `nscde-verify` checks them.
 
-- session launcher, labwc configuration (CDE decorations, menus,
-  keybindings), static Broica themerc, swaylock theme, autostart
-  (wallpaper/notifications/idle-lock), helper scripts;
-- compatibility layer PoC: `compat/compatd`, `compat/libfvwmscript`
-  (language-subset frontend: window + PushButton + `Do{}`),
-  `compat/tools/wsprobe`, end-to-end test under headless labwc.
+Validation (headless labwc, `make test-compat`, **34 checks green**):
 
-Next: Phase 1 (real scripts ActionForm/InputForm/ExecDialog, full
-command subset, vendor install rules).
+- 39/39 scripts start; **39/39 dispatch an interaction** (auto-click of
+  the first widget with an event case, with X11 `xset` stand-ins and
+  real script arguments where required);
+- gate scripts ActionForm/InputForm/ExecDialog plus every Phase 1-5
+  feature test (parser, IPC, popup, panel, tray, wallpaper, session).
 
 ```sh
 make compat        # build the C compatibility layer (meson + ninja)
-make test-compat   # Phase 0 acceptance under headless labwc
+make test-compat   # full acceptance: 34 checks under headless labwc
 ```
 
 ## Repository layout
 
 | Path | Purpose |
 |---|---|
-| `compat/` | Compatibility layer (C/meson): `compatd/`, `libfvwmscript/`, `proto/`, `tools/`, `test/` |
+| `compat/` | Compatibility layer (C/meson): `compatd/`, `libfvwmscript/`, `panel/`, `proto/`, `tools/`, `parser/`, `test/` |
 | `compat/vendor/fvwm3/` | Vendored FvwmScript sources + protocol libs (UPSTREAM.md) |
 | `vendor/nscde/` | Vendored NsCDE data/tools: scripts, nscde_tools, fvwmconf, palettes, icons, backdrops, fontsets, po |
 | `wayland/bin/` | `nscde-wayland` launcher, app-menu pipemenu filter, exit dialog, colorpicker, verifier |
@@ -97,6 +107,9 @@ Fedora package names:
 ```
 labwc swaybg swaylock swayidle wofi wlrctl wtype grim slurp
 wl-clipboard dunst python3-pillow
+# build: meson ninja gcc pkg-config wayland-devel wayland-protocols-devel
+#        cairo-devel pango-devel xkbcommon-devel gdk-pixbuf2-devel
+#        glib2-devel gio-2.0 dbus-devel
 ```
 
 ## Build and install
@@ -130,11 +143,21 @@ nscde-verify        # installation self-check (files, deps, XML syntax)
   the full bevel themselves.
 - Titlebar button layout is fixed to `menu:iconify,max` (no close
   button — matches CDE).
+- Applets embedded in paneld cannot open xdg_popup menus (layer
+  surfaces are not xdg_surfaces); module windows use real xdg_popup.
+- FvwmButtons container geometry from `FrontPanel.fvwm3.fvwmconf` is not
+  reproduced: paneld renders a fixed step button strip from
+  `FrontPanel.actions` (documented design decision, FP-8).
+- paneld owns the SNI watcher name itself; if another watcher already
+  owns it, the tray degrades to a logged no-op.
 
 ## Design documents
 
-- `docs/fvwmscript-compat-evaluation.md` — **current master plan**: full
-  evaluation of the FvwmScript compatibility layer (source-code findings
-  from fvwm3/labwc/NsCDE, labwc change tiers and the no-fork verdict,
-  compatd/libfvwmscript architecture, FVWM command mapping, phased
-  implementation plan, grill review decisions Q1-Q11, Phase 0 results).
+- `docs/fvwmscript-compat-evaluation.md` — **master plan + execution
+  log**: evaluation of the FvwmScript compatibility layer (source-code
+  findings, labwc change tiers and the no-fork verdict,
+  compatd/libfvwmscript architecture, FVWM command mapping, phased plan,
+  grill review decisions Q1-Q11, Phase 0-5 results).
+- `docs/phase1-*.md`, `docs/phase2-parser-plan.md`,
+  `docs/phase4-frontpanel-gap-analysis.md` — per-phase gap analyses and
+  implementation records.
