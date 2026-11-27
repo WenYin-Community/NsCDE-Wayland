@@ -27,8 +27,9 @@
   `ToplevelList` 窗口列表）；
 - `compat/libfvwmscript/`：`fvwmscript-wl` 前端 + `libfvwmscript-core`
   共享运行时（`fvwm_module_main`、`fvwm_applet_*`）；已接入 vendored
-  `script.y` 生成解析器与全部控件，默认走 Bloc/Instr 桥接
-  （`NSCDE_WL_PARSER=hand` 可回退）；已实现 Init 与 PeriodicTasks
+  `script.y` 生成解析器与全部控件，默认走**原生 Bloc/Instr 分派**
+  （控制流/Set/Do/SendSignal 参数级执行，属性命令单条 repr 回退；
+  `NSCDE_WL_DISPATCH=repr` 与 `NSCDE_WL_PARSER=hand` 可回退）；已实现 Init 与 PeriodicTasks
   （每秒，fvwm3 语义）、LaunchScript/SendToScript/ReceivFromScript
   脚本间 IPC（经 compatd 路由）、gettext catalog（UseGettext）与
   PopupMenu xdg_popup 交互；

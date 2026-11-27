@@ -868,3 +868,17 @@ labwc 源码并做 Phase 0 复测，**根因已定位：旧 `rc.xml.in` 把 `<de
   **`interact: total=39 window=39 quit_in_init=0 dispatched=39
   failed=0`**——39 个脚本全部完成握手、窗口 ready 并成功派发交互信号。
   作为最终门禁加入 `make test-compat`，**33 项全绿**。
+- ✅ **P5-4（2026-11-27）**：**TabCom 原生 Bloc 分派**。执行引擎不再
+  只依赖「Bloc→源级语句」桥接：新增 `native_bloc`，直接遍历
+  `Bloc->TabInstr[]` 按 fvwm3 类型分派——If/Loop/While 用参数级条件
+  求值（`native_cond`），Set/Do/SendSignal/Quit 直接用 Instr 参数执行；
+  属性类命令（ChangeTitle/ChangeValue/Key 等）回退为单条 repr 行以保持
+  语义完全一致。参数求值新增 `native_one/native_seq`：变量 ID 读
+  `TabNVar/TabVVar`、常量数值/字符串、函数 marker 递归（函数参数中的
+  变量与字符串常量加 `{}` 保护），`$[...]` 内建变量保留原文交 compatd
+  展开。`struct script` 记录 `init_bloc/periodic_bloc` 与每控件的
+  `case_bloc_array`；Init、事件 case、PeriodicTasks 全部走原生分派；
+  `NSCDE_WL_DISPATCH=repr` 可回退旧桥接；嵌入 applet 因多实例共享
+  parser 全局而固定使用 repr 行。验证：**33 项全绿**（含 ExecDialog
+  历史、`$[...]` 展开、算术/键绑定等回归）+ **交互矩阵 39/39
+  dispatched**。

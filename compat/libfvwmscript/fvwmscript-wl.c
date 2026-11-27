@@ -39,6 +39,7 @@
 #include <wayland-client.h>
 
 #include "compat-proto.h"
+#include "types.h"
 #include "libs/FGettext.h"
 #include "fvwmscript-core.h"
 #include "xdg-shell-client-protocol.h"
@@ -131,6 +132,7 @@ struct widget {
 	int value_min;
 	int value_max;
 	struct event_case cases[MAX_CASES];
+	const Bloc *case_bloc_array; /* fvwm3 TabIObj[i] (native dispatch) */
 	int ncases;
 };
 
@@ -153,6 +155,9 @@ struct script {
 	char **periodic_lines; /* PeriodicTasks statements */
 	int nperiodic_lines;
 	int cap_periodic_lines;
+	const Bloc *init_bloc;     /* fvwm3 initbloc (native dispatch) */
+	const Bloc *periodic_bloc; /* fvwm3 periodictasks */
+	int native_ok;
 	int use_gettext;
 	int unknown_lines;
 	int pressed_widget; /* widget id, -1 = none */
@@ -2147,6 +2152,7 @@ static void exec_lines_block(struct state *s, char **lines, int nlines,
 	int start, int end);
 
 static void dispatch_signal(struct state *s, struct widget *w, int signal);
+static void native_bloc(struct state *s, const Bloc *bloc);
 
 /* --- popup menu (xdg_popup) ------------------------------------------- */
 
@@ -2517,6 +2523,10 @@ static void dispatch_signal(struct state *s, struct widget *w, int signal)
 	}
 	log_msg("dispatch widget %d signal %d (%d line(s))", w->id, signal,
 		c->nlines);
+	if (s->script.native_ok && w->case_bloc_array != NULL) {
+		native_bloc(s, &w->case_bloc_array[i]);
+		return;
+	}
 	if (c->nlines > 0) {
 		exec_lines_block(s, c->lines, c->nlines, 0, c->nlines);
 	}
@@ -3916,6 +3926,13 @@ static void exec_lines_block(struct state *s, char **lines, int nlines,
 
 static void execute_init(struct state *s)
 {
+	if (s->script.native_ok && s->script.init_bloc != NULL) {
+		log_msg("init: executing %d instruction(s) (native Bloc)",
+			s->script.init_bloc->NbInstr + 1);
+		native_bloc(s, s->script.init_bloc);
+		log_msg("init: done, %d variable(s)", s->script.nvars);
+		return;
+	}
 	if (s->script.ninit_lines == 0) {
 		return;
 	}
@@ -4535,7 +4552,6 @@ static void print_parse_stats(struct script *sc)
  */
 
 #include "parser-entry.h"
-#include "types.h"
 
 extern TabObj *tabobj;
 extern int nbobj;
@@ -5087,6 +5103,353 @@ static void repr_bloc_to_lines(const Bloc *bloc, char ***lines, int *n,
 	}
 }
 
+
+/* --- native Bloc execution (Phase 3/5) -------------------------------- */
+
+/*
+ * Native dispatch: If/Loop/While/Set/Do/SendSignal/Quit are executed from
+ * the fvwm3 Instr arguments directly. Property commands (ChangeValue,
+ * ChangeTitle, Key, ...) fall back to a single repr line so their
+ * semantics stay identical to the hand-written parser path.
+ */
+
+static const char *native_op_name(int id)
+{
+	static const char *ops[] = {
+		NULL, "<", "<=", "==", ">=", ">", "<>"
+	};
+
+	return (id >= 1 && id <= 6) ? ops[id] : "==";
+}
+
+static void native_one(struct state *s, const long *args, int nargs,
+	int *pos, struct repr_buf *out, int quote_strings)
+{
+	long v;
+	char tmp[64];
+
+	if (*pos >= nargs) {
+		return;
+	}
+	v = args[*pos];
+	(*pos)++;
+	if (v == 199999) {
+		repr_add(out, "-1");
+		return;
+	}
+	if (v == 199998) {
+		repr_add(out, "-2");
+		return;
+	}
+	if (v >= 200000) {
+		snprintf(tmp, sizeof(tmp), "%ld", v - 200000);
+		repr_add(out, tmp);
+		return;
+	}
+	if (v <= -249000) {
+		repr_add(out, native_op_name((int)(v + 250000)));
+		return;
+	}
+	if (v < 0) {
+		int code = (int)(v + 150000);
+		int argc = fvwm_func_argc(code);
+		const char *name = fvwm_func_name(code);
+		struct repr_buf inner;
+		char *value;
+		int i;
+
+		if (name == NULL) {
+			return;
+		}
+		repr_init(&inner);
+		repr_add(&inner, name);
+		for (i = 0; i < argc; i++) {
+			repr_add(&inner, " ");
+			native_one(s, args, nargs, pos, &inner, 1);
+		}
+		value = eval_function(s, inner.data);
+		if (value != NULL) {
+			repr_add(out, value);
+			free(value);
+		}
+		repr_free(&inner);
+		return;
+	}
+	{
+		int id = (int)v;
+		const char *name = (id >= 0 && id <= NbVar &&
+			TabNVar != NULL) ? TabNVar[id] : NULL;
+		const char *value = (id >= 0 && id <= NbVar &&
+			TabVVar != NULL) ? TabVVar[id] : NULL;
+
+		if (name != NULL && *name != '\0') {
+			if (name[0] == '[') {
+				/* FVWM $[...] variable: keep it verbatim;
+				 * compatd expands it before executing. */
+				repr_add(out, "$");
+				repr_add(out, name);
+			} else {
+				const char *var_value = script_var_get(
+					&s->script, name);
+
+				if (quote_strings) {
+					repr_add(out, "{");
+					repr_add(out, var_value);
+					repr_add(out, "}");
+				} else {
+					repr_add(out, var_value);
+				}
+			}
+		} else if (value != NULL) {
+			if (quote_strings) {
+				repr_add(out, "{");
+				repr_add(out, value);
+				repr_add(out, "}");
+			} else {
+				repr_add(out, value);
+			}
+		}
+	}
+}
+
+static void native_seq(struct state *s, const long *args, int nargs,
+	int start, struct repr_buf *out)
+{
+	int pos = start;
+
+	while (pos < nargs) {
+		native_one(s, args, nargs, &pos, out, 0);
+	}
+}
+
+static int native_cond(struct state *s, const long *args, int nargs)
+{
+	struct repr_buf lhs;
+	struct repr_buf rhs;
+	int pos = 0;
+	int op = 3;
+	char left[1024];
+	char right[1024];
+	int result;
+
+	repr_init(&lhs);
+	repr_init(&rhs);
+	native_one(s, args, nargs, &pos, &lhs, 0);
+	if (pos < nargs && args[pos] <= -249000) {
+		op = (int)(args[pos] + 250000);
+		pos++;
+	}
+	while (pos < nargs) {
+		native_one(s, args, nargs, &pos, &rhs, 0);
+	}
+	snprintf(left, sizeof(left), "%s",
+		lhs.data != NULL ? lhs.data : "");
+	snprintf(right, sizeof(right), "%s",
+		rhs.data != NULL ? rhs.data : "");
+	repr_free(&lhs);
+	repr_free(&rhs);
+
+	if (value_is_number(left) && value_is_number(right)) {
+		long l = strtol(left, NULL, 10);
+		long r = strtol(right, NULL, 10);
+
+		switch (op) {
+		case 1: result = l < r; break;
+		case 2: result = l <= r; break;
+		case 3: result = l == r; break;
+		case 4: result = l >= r; break;
+		case 5: result = l > r; break;
+		default: result = l != r; break;
+		}
+	} else {
+		int cmp = strcmp(left, right);
+
+		switch (op) {
+		case 1: result = cmp < 0; break;
+		case 2: result = cmp <= 0; break;
+		case 3: result = cmp == 0; break;
+		case 4: result = cmp >= 0; break;
+		case 5: result = cmp > 0; break;
+		default: result = cmp != 0; break;
+		}
+	}
+	return result;
+}
+
+static void native_fallback_instr(struct state *s, const Instr *in)
+{
+	Bloc one;
+	Instr copy = *in;
+	char **lines = NULL;
+	int n = 0;
+	int cap = 0;
+	int i;
+
+	memset(&one, 0, sizeof(one));
+	one.NbInstr = 0;
+	one.TabInstr = &copy;
+	repr_bloc_to_lines(&one, &lines, &n, &cap, 0);
+	exec_lines_block(s, lines, n, 0, n);
+	for (i = 0; i < n; i++) {
+		free(lines[i]);
+	}
+	free(lines);
+}
+
+static void native_instr(struct state *s, const Instr *in)
+{
+	struct repr_buf b;
+
+	switch (in->Type) {
+	case 1: { /* Exec / Do */
+		char *command;
+
+		repr_init(&b);
+		native_seq(s, in->TabArg, in->NbArg, 0, &b);
+		command = strdup(b.data != NULL ? b.data : "");
+		repr_free(&b);
+		{
+			char *p = command;
+
+			while (isspace((unsigned char)*p)) {
+				p++;
+			}
+			if (*p != '\0') {
+				log_msg("Do -> %s", p);
+				if (s->to_fvwm < 0) {
+					log_msg("SendToModule ignored "
+						"(no fvwm connection)");
+				} else if (compat_send_text(s->to_fvwm, p,
+				    s->window_context) < 0) {
+					log_msg("cannot write to compatd");
+				}
+			}
+		}
+		free(command);
+		break;
+	}
+	case 11: { /* Set */
+		int id = (int)in->TabArg[0];
+		const char *name = (id >= 0 && id <= NbVar &&
+			TabNVar != NULL) ? TabNVar[id] : NULL;
+
+		repr_init(&b);
+		native_seq(s, in->TabArg, in->NbArg, 1, &b);
+		if (name != NULL && *name != '\0') {
+			script_var_set(&s->script, name,
+				b.data != NULL ? b.data : "");
+			log_msg("init: Set $%s = '%s'", name,
+				b.data != NULL ? b.data : "");
+		}
+		repr_free(&b);
+		break;
+	}
+	case 12: { /* SendSignal */
+		struct repr_buf a;
+		struct repr_buf c;
+		int pos = 0;
+		int wid;
+		int sig;
+		struct widget *target;
+
+		repr_init(&a);
+		repr_init(&c);
+		native_one(s, in->TabArg, in->NbArg, &pos, &a, 0);
+		native_one(s, in->TabArg, in->NbArg, &pos, &c, 0);
+		wid = a.data != NULL ? atoi(a.data) : -1;
+		sig = c.data != NULL ? atoi(c.data) : -1;
+		repr_free(&a);
+		repr_free(&c);
+		target = widget_by_id(s, wid);
+		if (target != NULL) {
+			log_msg("SendSignal %d %d", wid, sig);
+			dispatch_signal(s, target, sig);
+		}
+		break;
+	}
+	case 13: /* Quit */
+		log_msg("Quit: exiting script");
+		s->running = 0;
+		break;
+	case 14: { /* If */
+		int cond_n = in->NbArg - 2;
+
+		if (native_cond(s, in->TabArg, cond_n)) {
+			native_bloc(s, (const Bloc *)in->TabArg[cond_n]);
+		} else if (in->NbArg > cond_n + 1) {
+			native_bloc(s,
+				(const Bloc *)in->TabArg[cond_n + 1]);
+		}
+		break;
+	}
+	case 15: { /* Loop var start end Do */
+		int id = (int)in->TabArg[0];
+		const char *name = (id >= 0 && id <= NbVar &&
+			TabNVar != NULL) ? TabNVar[id] : NULL;
+		struct repr_buf a;
+		struct repr_buf c;
+		int pos = 1;
+		int first;
+		int last;
+		int value;
+		int guard = 0;
+
+		repr_init(&a);
+		repr_init(&c);
+		native_one(s, in->TabArg, in->NbArg, &pos, &a, 0);
+		native_one(s, in->TabArg, in->NbArg, &pos, &c, 0);
+		first = a.data != NULL ? atoi(a.data) : 0;
+		last = c.data != NULL ? atoi(c.data) : 0;
+		repr_free(&a);
+		repr_free(&c);
+		if (name != NULL && *name != '\0') {
+			for (value = first; value <= last &&
+			    guard++ < 100000; value++) {
+				char val[32];
+
+				snprintf(val, sizeof(val), "%d", value);
+				script_var_set(&s->script, name, val);
+				native_bloc(s,
+					(const Bloc *)in->TabArg[in->NbArg - 1]);
+				if (!s->running) {
+					break;
+				}
+			}
+		}
+		break;
+	}
+	case 16: { /* While lhs compare rhs Do */
+		int cond_n = in->NbArg - 1;
+		int guard = 0;
+
+		while (guard++ < 100000 &&
+		    native_cond(s, in->TabArg, cond_n)) {
+			native_bloc(s,
+				(const Bloc *)in->TabArg[in->NbArg - 1]);
+			if (!s->running) {
+				break;
+			}
+		}
+		break;
+	}
+	default:
+		native_fallback_instr(s, in);
+		break;
+	}
+}
+
+static void native_bloc(struct state *s, const Bloc *bloc)
+{
+	int i;
+
+	if (bloc == NULL) {
+		return;
+	}
+	for (i = 0; i <= bloc->NbInstr && s->running; i++) {
+		native_instr(s, &bloc->TabInstr[i]);
+	}
+}
+
 static int parse_script_fvwm(const char *path, const char *name,
 	struct script *sc)
 {
@@ -5166,6 +5529,10 @@ static int parse_script_fvwm(const char *path, const char *name,
 				ec->signal = TabCObj[i].LstCase[c];
 				repr_bloc_to_lines(&TabIObj[i][c],
 					&ec->lines, &ec->nlines, &cap, 0);
+				if (w->case_bloc_array == NULL) {
+					w->case_bloc_array =
+						(const Bloc *)TabIObj[i];
+				}
 				/* dump support: collect Do/Exec reprs */
 				{
 					int li;
@@ -5196,13 +5563,16 @@ static int parse_script_fvwm(const char *path, const char *name,
 
 		repr_bloc_to_lines(scriptprop->initbloc,
 			&sc->init_lines, &sc->ninit_lines, &cap, 0);
+		sc->init_bloc = scriptprop->initbloc;
 	}
 	if (scriptprop != NULL && scriptprop->periodictasks != NULL) {
 		int cap = 0;
 
 		repr_bloc_to_lines(scriptprop->periodictasks,
 			&sc->periodic_lines, &sc->nperiodic_lines, &cap, 0);
+		sc->periodic_bloc = scriptprop->periodictasks;
 	}
+	sc->native_ok = 1;
 	log_msg("fvwm parser: %d widget(s), %d init line(s), "
 		"%d periodic line(s)", sc->nwidgets, sc->ninit_lines,
 		sc->nperiodic_lines);
@@ -5273,6 +5643,13 @@ int fvwm_module_main(int argc, char **argv)
 	if (getenv("NSCDE_WLV_PARSE_STATS") != NULL) {
 		print_parse_stats(&s.script);
 		return 0;
+	}
+	{
+		const char *dispatch = getenv("NSCDE_WL_DISPATCH");
+
+		if (dispatch != NULL && strcasecmp(dispatch, "repr") == 0) {
+			s.script.native_ok = 0;
+		}
 	}
 	/* parse_script() zeroes the script, so populate arguments after it. */
 	s.script.tabarg[0] = (char *)"FvwmScript";
@@ -5416,9 +5793,16 @@ int fvwm_module_main(int argc, char **argv)
 
 			if (now - s.last_periodic_ms >= 1000) {
 				s.last_periodic_ms = now;
-				exec_lines_block(&s, s.script.periodic_lines,
-					s.script.nperiodic_lines, 0,
-					s.script.nperiodic_lines);
+				if (s.script.native_ok &&
+				    s.script.periodic_bloc != NULL) {
+					native_bloc(&s,
+						s.script.periodic_bloc);
+				} else {
+					exec_lines_block(&s,
+						s.script.periodic_lines,
+						s.script.nperiodic_lines, 0,
+						s.script.nperiodic_lines);
+				}
 				commit_frame(&s);
 			}
 		}
@@ -5724,6 +6108,10 @@ struct fvwm_applet *fvwm_applet_new(const char *path, const char *name,
 		log_msg("applet: fvwm parser failed, using hand parser");
 		parse_script(path, &s->script);
 	}
+	/* Applets share the parser globals; a second applet would overwrite
+	 * the first one's Bloc pointers, so embedded applets always execute
+	 * the repr lines. */
+	s->script.native_ok = 0;
 	if (s->script.nwidgets == 0) {
 		log_msg("applet: cannot parse %s", path);
 		free(applet);
