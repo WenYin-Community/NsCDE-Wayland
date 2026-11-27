@@ -39,7 +39,10 @@
   用其几何渲染原项目 1015×79 面板（不再自写布局）；
 - `compat/panel/`：`nscde-paneld`，FrontPanel 宿主——wlr-layer-shell
   底板（79px exclusive zone）+ 同客户端 `wl_subsurface` 嵌入；链接共享
-  运行时，可加载多个真实 applet（MonthDayApplet/FpLite/WSM 已验证），
+  运行时，可加载多个真实 applet（MonthDayApplet/CheckMailApplet/
+  WSM-4/FpLite，autostart 按原项目 Swallow 列表自动传入）；内置
+  **pclock**（Btn1，原 X11 fpclock 的 cairo 移植：Fpclock.xpm 钟面 +
+  UpdateClock 指针几何，每秒重绘）；
   读取 `Colorset.fvwmconf` 并注入 NSCDE 环境；`actions.c` 解析
   FrontPanel.actions（24 按钮）与 Subpanels.actions（20 组），渲染
   图标按钮条、点击打开子面板并执行条目命令（Phase 4 P4-2）；子面板
