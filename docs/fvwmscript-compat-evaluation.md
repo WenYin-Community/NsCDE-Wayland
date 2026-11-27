@@ -891,3 +891,18 @@ labwc 源码并做 Phase 0 复测，**根因已定位：旧 `rc.xml.in` 把 `<de
   `applet autoclick slot 0` 与标题变更。已知限制不变：applet 内
   PopupMenu 仍不能用 xdg_popup（layer surface 非 xdg_surface）。
   `make test-compat` 现为 **32 个验收脚本全绿**。
+
+## 15. 最终验收与发布（2026-11-27）
+
+- **`make test-compat`：32 个验收脚本全绿**（Phase 0-5 功能门禁 +
+  39 脚本交互矩阵）；
+- **39 脚本矩阵：启动 39/39，交互派发 39/39**
+  （`interact: total=39 window=39 quit_in_init=0 dispatched=39
+  failed=0`）；
+- 交付范围：compatd 服务面（命令覆盖、IPC、ext-workspace/
+  foreign-toplevel 事件桥、常驻模式）、libfvwmscript 共享运行时
+  （原生 Bloc/Instr 分派、全控件、PopupMenu、gettext、Init/
+  PeriodicTasks）、paneld（FrontPanel.actions 24 按钮 + 20 子面板、
+  条目图标与命令执行、SNI 托盘、applet 嵌入与点击）、nscde-wallpaper
+  每桌面壁纸、会话集成（autostart/install/verify）；
+- 发布：推送至 `origin/master`（WenYin-Community/NsCDE-Wayland）。
