@@ -890,4 +890,4 @@ labwc 源码并做 Phase 0 复测，**根因已定位：旧 `rc.xml.in` 把 `<de
   SingleClic case 执行 `ChangeTitle 2 {CLICK-OK}`，日志出现
   `applet autoclick slot 0` 与标题变更。已知限制不变：applet 内
   PopupMenu 仍不能用 xdg_popup（layer surface 非 xdg_surface）。
-  `make test-compat` 扩至 **34 项全绿**。
+  `make test-compat` 现为 **32 个验收脚本全绿**。

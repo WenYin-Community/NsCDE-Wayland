@@ -75,7 +75,7 @@ vendored NsCDE FvwmScript scripts unmodified on stock labwc:
   conditional wallpaper client; `make install` installs the four compat
   binaries and the full `vendor/nscde` tree; `nscde-verify` checks them.
 
-Validation (headless labwc, `make test-compat`, **34 checks green**):
+Validation (headless labwc, `make test-compat`, **32 acceptance scripts green**):
 
 - 39/39 scripts start; **39/39 dispatch an interaction** (auto-click of
   the first widget with an event case, with X11 `xset` stand-ins and
@@ -85,7 +85,7 @@ Validation (headless labwc, `make test-compat`, **34 checks green**):
 
 ```sh
 make compat        # build the C compatibility layer (meson + ninja)
-make test-compat   # full acceptance: 34 checks under headless labwc
+make test-compat   # full acceptance: 32 checks under headless labwc
 ```
 
 ## Repository layout
