@@ -39,6 +39,8 @@
 #include "actions.h"
 #include "fvwmscript-core.h"
 #include "sni.h"
+#include "../fvwmbuttons/layout.h"
+#include "../compatd/config.h"
 #include "wlr-layer-shell-unstable-v1-client-protocol.h"
 
 #define PANEL_HEIGHT 79
@@ -109,8 +111,12 @@ struct panel {
 	/* FrontPanel.actions / Subpanels.actions */
 	struct fp_config fp;
 	int fp_loaded;
+	struct fb_node *fb_root;
+	int fb_loaded;
+	int fb_x0;
 	cairo_surface_t *button_icons[FP_MAX_BUTTONS];
 	int button_x[FP_MAX_BUTTONS];
+	int button_origin_x;
 	int nbutton_icons;
 
 	/* input */
@@ -474,9 +480,21 @@ static int resolve_icon_path(struct panel *p, const char *icon, char *out,
 	return -1;
 }
 
+static int fp_button_visible(const struct fp_button *b)
+{
+	if (b->is_applet) {
+		return 0; /* represented by an embedded applet */
+	}
+	if (strstr(b->command, "f_EmptyFrontPanelLauncher") != NULL) {
+		return 0;
+	}
+	return 1;
+}
+
 static void preload_button_icons(struct panel *p)
 {
 	int i;
+	int slot = 0;
 
 	for (i = 0; i < p->fp.nbuttons; i++) {
 		struct fp_button *b = &p->fp.buttons[i];
@@ -484,7 +502,12 @@ static void preload_button_icons(struct panel *p)
 		GdkPixbuf *pb;
 		char path[4096];
 
-		p->button_x[i] = 8 + i * BUTTON_STEP;
+		if (!fp_button_visible(b)) {
+			p->button_x[i] = -1;
+			continue;
+		}
+		p->button_x[i] = p->button_origin_x + slot * BUTTON_STEP;
+		slot++;
 		if (b->icon[0] == '\0' || b->is_applet ||
 		    strcmp(b->icon, "__ICON8__") == 0 ||
 		    strcmp(b->icon, "__SPECIAL8__") == 0) {
@@ -519,6 +542,9 @@ static void draw_buttons(struct panel *p, cairo_t *cr)
 		int x = p->button_x[i];
 		int y = (PANEL_HEIGHT - BUTTON_ICON) / 2;
 
+		if (x < 0 || x + BUTTON_ICON > p->width) {
+			continue;
+		}
 		if (p->button_icons[i] != NULL) {
 			cairo_set_source_surface(cr, p->button_icons[i], x,
 				y);
@@ -577,6 +603,116 @@ static void draw_tray(struct panel *p, cairo_t *cr)
 	}
 }
 
+static void draw_fb_node(struct panel *p, cairo_t *cr, struct fb_node *n)
+{
+	int i;
+
+	if (n == NULL) {
+		return;
+	}
+	if (n->is_container) {
+		for (i = 0; i < n->nchildren; i++) {
+			draw_fb_node(p, cr, &n->children[i]);
+		}
+		return;
+	}
+	{
+		int x = p->fb_x0 + n->x;
+		int y = n->y;
+		struct theme_colorset *cs = (n->colorset >= 0 &&
+			n->colorset < 256 && p->colorsets[n->colorset].defined) ?
+			&p->colorsets[n->colorset] : NULL;
+
+		if (cs != NULL) {
+			cairo_set_source_rgb(cr,
+				((cs->bg >> 16) & 0xff) / 255.0,
+				((cs->bg >> 8) & 0xff) / 255.0,
+				(cs->bg & 0xff) / 255.0);
+			cairo_rectangle(cr, x, y, n->w, n->h);
+			cairo_fill(cr);
+			if (n->frame != 0) {
+				cairo_set_source_rgb(cr,
+					((cs->hilite >> 16) & 0xff) / 255.0,
+					((cs->hilite >> 8) & 0xff) / 255.0,
+					(cs->hilite & 0xff) / 255.0);
+				cairo_rectangle(cr, x, y, n->w, 1);
+				cairo_fill(cr);
+				cairo_rectangle(cr, x, y, 1, n->h);
+				cairo_fill(cr);
+				cairo_set_source_rgb(cr,
+					((cs->shadow >> 16) & 0xff) / 255.0,
+					((cs->shadow >> 8) & 0xff) / 255.0,
+					(cs->shadow & 0xff) / 255.0);
+				cairo_rectangle(cr, x, y + n->h - 1, n->w, 1);
+				cairo_fill(cr);
+				cairo_rectangle(cr, x + n->w - 1, y, 1, n->h);
+				cairo_fill(cr);
+			}
+		}
+		if (n->icon[0] != '\0') {
+			cairo_surface_t *icon;
+			GdkPixbuf *pb;
+			char path[4096];
+
+			if (resolve_icon_path(p, n->icon, path,
+			    sizeof(path)) == 0 &&
+			    (pb = gdk_pixbuf_new_from_file(path, NULL)) != NULL) {
+				int iw = gdk_pixbuf_get_width(pb);
+				int ih = gdk_pixbuf_get_height(pb);
+				int maxw = n->w - 4;
+				int maxh = n->h - 4;
+
+				if (iw > maxw || ih > maxh) {
+					icon = NULL;
+					g_object_unref(pb);
+				} else {
+					icon = pixbuf_to_surface(pb, iw);
+					g_object_unref(pb);
+				}
+				if (icon != NULL) {
+					cairo_set_source_surface(cr, icon,
+						x + (n->w - iw) / 2,
+						y + (n->h - ih) / 2);
+					cairo_paint(cr);
+					cairo_surface_destroy(icon);
+				} else {
+					/* scaled fallback */
+					pb = gdk_pixbuf_new_from_file(path,
+						NULL);
+					if (pb != NULL) {
+						int size = maxw < maxh ?
+							maxw : maxh;
+
+						icon = pixbuf_to_surface(
+							pb, size);
+						g_object_unref(pb);
+						if (icon != NULL) {
+							cairo_set_source_surface(
+								cr, icon,
+								x + (n->w - size) / 2,
+								y + (n->h - size) / 2);
+							cairo_paint(cr);
+							cairo_surface_destroy(icon);
+						}
+					}
+				}
+			}
+		}
+	}
+}
+
+static void draw_fb_panel(struct panel *p, cairo_t *cr)
+{
+	int i;
+
+	if (p->fb_root == NULL) {
+		return;
+	}
+	for (i = 0; i < p->fb_root->nchildren; i++) {
+		draw_fb_node(p, cr, &p->fb_root->children[i]);
+	}
+}
+
 static void draw_panel(struct panel *p)
 {
 	cairo_surface_t *image;
@@ -586,19 +722,44 @@ static void draw_panel(struct panel *p)
 	image = cairo_image_surface_create_for_data(p->panel_pixels,
 		CAIRO_FORMAT_ARGB32, p->width, p->height, stride);
 	cr = cairo_create(image);
-	/* CDE Face colour */
-	cairo_set_source_rgb(cr, 0x99 / 255.0, 0x99 / 255.0, 0x99 / 255.0);
-	cairo_rectangle(cr, 0, 0, p->width, p->height);
-	cairo_fill(cr);
-	/* top highlight and bottom shadow */
-	cairo_set_source_rgb(cr, 0xd2 / 255.0, 0xd2 / 255.0, 0xd3 / 255.0);
-	cairo_rectangle(cr, 0, 0, p->width, 2);
-	cairo_fill(cr);
-	cairo_set_source_rgb(cr, 0x4f / 255.0, 0x4f / 255.0, 0x50 / 255.0);
-	cairo_rectangle(cr, 0, p->height - 2, p->width, 2);
-	cairo_fill(cr);
-	if (p->fp_loaded) {
-		draw_buttons(p, cr);
+	if (p->fb_loaded && p->fb_root != NULL) {
+		/* The FvwmButtons panel is a centered 1015x79 window. */
+		cairo_set_operator(cr, CAIRO_OPERATOR_CLEAR);
+		cairo_paint(cr);
+		cairo_set_operator(cr, CAIRO_OPERATOR_OVER);
+		cairo_set_source_rgb(cr, 0x99 / 255.0, 0x99 / 255.0,
+			0x99 / 255.0);
+		cairo_rectangle(cr, p->fb_x0, 0, p->fb_root->w,
+			p->fb_root->h);
+		cairo_fill(cr);
+		cairo_set_source_rgb(cr, 0xd2 / 255.0, 0xd2 / 255.0,
+			0xd3 / 255.0);
+		cairo_rectangle(cr, p->fb_x0, 0, p->fb_root->w, 2);
+		cairo_fill(cr);
+		cairo_set_source_rgb(cr, 0x4f / 255.0, 0x4f / 255.0,
+			0x50 / 255.0);
+		cairo_rectangle(cr, p->fb_x0, p->fb_root->h - 2,
+			p->fb_root->w, 2);
+		cairo_fill(cr);
+		draw_fb_panel(p, cr);
+	} else {
+		/* CDE Face colour */
+		cairo_set_source_rgb(cr, 0x99 / 255.0, 0x99 / 255.0,
+			0x99 / 255.0);
+		cairo_rectangle(cr, 0, 0, p->width, p->height);
+		cairo_fill(cr);
+		/* top highlight and bottom shadow */
+		cairo_set_source_rgb(cr, 0xd2 / 255.0, 0xd2 / 255.0,
+			0xd3 / 255.0);
+		cairo_rectangle(cr, 0, 0, p->width, 2);
+		cairo_fill(cr);
+		cairo_set_source_rgb(cr, 0x4f / 255.0, 0x4f / 255.0,
+			0x50 / 255.0);
+		cairo_rectangle(cr, 0, p->height - 2, p->width, 2);
+		cairo_fill(cr);
+		if (p->fp_loaded) {
+			draw_buttons(p, cr);
+		}
 	}
 	if (p->sni != NULL) {
 		draw_tray(p, cr);
@@ -645,6 +806,130 @@ static void refresh_panel(struct panel *p)
 	wl_surface_damage_buffer(p->panel_surface, 0, 0, p->width,
 		p->height);
 	wl_surface_commit(p->panel_surface);
+}
+
+/* --- FvwmButtons tree helpers ----------------------------------------- */
+
+static void open_subpanel(struct panel *p, int index);
+static void exec_frontpanel_command(const char *command);
+
+static struct fb_node *fb_find_id(struct fb_node *n, const char *id)
+{
+	int i;
+
+	if (n == NULL || id == NULL) {
+		return NULL;
+	}
+	if (strcmp(n->id, id) == 0) {
+		return n;
+	}
+	for (i = 0; i < n->nchildren; i++) {
+		struct fb_node *hit = fb_find_id(&n->children[i], id);
+
+		if (hit != NULL) {
+			return hit;
+		}
+	}
+	return NULL;
+}
+
+static struct fb_node *fb_hit_node(struct fb_node *n, int x, int y)
+{
+	int i;
+
+	if (n == NULL) {
+		return NULL;
+	}
+	for (i = 0; i < n->nchildren; i++) {
+		struct fb_node *child = &n->children[i];
+
+		if (child->is_container) {
+			struct fb_node *hit = fb_hit_node(child, x, y);
+
+			if (hit != NULL) {
+				return hit;
+			}
+			continue;
+		}
+		if (x >= child->x && x < child->x + child->w &&
+		    y >= child->y && y < child->y + child->h) {
+			return child;
+		}
+	}
+	return NULL;
+}
+
+static void place_applets_fb(struct panel *p)
+{
+	int i;
+
+	for (i = 0; i < p->napplets; i++) {
+		struct applet_slot *slot = &p->applets[i];
+		const char *id = NULL;
+		struct fb_node *node;
+
+		if (strstr(slot->name, "MonthDay") != NULL) {
+			id = "Btn2";
+		} else if (strstr(slot->name, "CheckMail") != NULL) {
+			id = "Btn5";
+		} else if (strstr(slot->name, "pclock") != NULL) {
+			id = "Btn1";
+		} else if (strstr(slot->name, "FpLite") != NULL) {
+			id = "FpLite";
+		} else if (strstr(slot->name, "WSM") != NULL) {
+			id = "FpWSM";
+		}
+		if (id == NULL) {
+			continue;
+		}
+		node = fb_find_id(p->fb_root, id);
+		if (node == NULL) {
+			continue;
+		}
+		slot->x = p->fb_x0 + node->x + (node->w - slot->w) / 2;
+		slot->y = node->y + (node->h - slot->h) / 2;
+		if (slot->x < 0) {
+			slot->x = 0;
+		}
+		if (slot->y < 0) {
+			slot->y = 0;
+		}
+		log_msg("fvwmbuttons: applet '%s' in %s at %d,%d",
+			slot->name, id, slot->x, slot->y);
+	}
+}
+
+static void handle_fb_node(struct panel *p, struct fb_node *node)
+{
+	const char *id = node->id;
+
+	if (strncmp(id, "Btn", 3) == 0) {
+		int index = atoi(id + 3);
+
+		if (index > 0) {
+			log_msg("fvwmbuttons: click %s -> S%d", id, index);
+			p->sub_index = index;
+			open_subpanel(p, index);
+		}
+		return;
+	}
+	if (strcmp(id, "FpLock") == 0 || strcmp(id, "FpExit") == 0 ||
+	    strcmp(id, "FpLite") == 0 || strcmp(id, "FpPGM") == 0) {
+		int i;
+
+		for (i = 0; i < p->fp.nbuttons; i++) {
+			if (strcmp(p->fp.buttons[i].name, id) == 0) {
+				log_msg("fvwmbuttons: %s action: %.80s", id,
+					p->fp.buttons[i].command);
+				exec_frontpanel_command(
+					p->fp.buttons[i].command);
+				return;
+			}
+		}
+		log_msg("fvwmbuttons: %s has no actions entry", id);
+		return;
+	}
+	log_msg("fvwmbuttons: click '%s'", id);
 }
 
 /* --- FrontPanel subpanels --------------------------------------------- */
@@ -959,6 +1244,15 @@ static void handle_click(struct panel *p, struct wl_surface *surface,
 			return;
 		}
 	}
+	if (p->fb_loaded && p->fb_root != NULL) {
+		struct fb_node *node = fb_hit_node(p->fb_root,
+			(int)x - p->fb_x0, (int)y);
+
+		if (node != NULL) {
+			handle_fb_node(p, node);
+			return;
+		}
+	}
 	if (p->sni != NULL) {
 		int n = sni_host_count(p->sni);
 
@@ -980,6 +1274,9 @@ static void handle_click(struct panel *p, struct wl_surface *surface,
 		int bx = p->button_x[i];
 		int y0 = (PANEL_HEIGHT - BUTTON_ICON) / 2;
 
+		if (bx < 0) {
+			continue;
+		}
 		if (x >= bx && x < bx + BUTTON_STEP && y >= y0 &&
 		    y < y0 + BUTTON_ICON) {
 			int index = button_subpanel_index(
@@ -1187,6 +1484,7 @@ int main(int argc, char **argv)
 	const char *vendor = NULL;
 	const char *frontpanel_path = NULL;
 	const char *subpanels_path = NULL;
+	const char *fvwmconf_path = NULL;
 	struct pollfd pfd;
 	int i;
 
@@ -1242,6 +1540,9 @@ int main(int argc, char **argv)
 			subpanels_path = argv[++i];
 		} else if (strcmp(argv[i], "--sni") == 0) {
 			sni_enabled = 1;
+		} else if (strcmp(argv[i], "--fvwmconf") == 0 &&
+		    i + 1 < argc) {
+			fvwmconf_path = argv[++i];
 		}
 	}
 	{
@@ -1286,6 +1587,31 @@ int main(int argc, char **argv)
 		}
 	}
 
+	if (fvwmconf_path != NULL) {
+		struct compat_config cfg;
+		const char **lines = NULL;
+		size_t n;
+
+		memset(&cfg, 0, sizeof(cfg));
+		if (config_load(&cfg, vendor) == 0 &&
+		    config_load_extra(&cfg, fvwmconf_path) == 0) {
+			n = config_panel_lines(&cfg, &lines);
+			if (fb_layout_build(lines, (int)n, 1280, 720,
+			    &p.fb_root) == 0) {
+				p.fb_loaded = 1;
+				log_msg("fvwmbuttons: %dx%d, %d top-level "
+					"node(s) from %s", p.fb_root->w,
+					p.fb_root->h,
+					p.fb_root->nchildren,
+					fvwmconf_path);
+			} else {
+				log_msg("fvwmbuttons: cannot build layout");
+			}
+		} else {
+			log_msg("fvwmbuttons: cannot load %s", fvwmconf_path);
+		}
+	}
+
 	if (frontpanel_path != NULL) {
 		char sub_default[4096];
 
@@ -1307,7 +1633,6 @@ int main(int argc, char **argv)
 		p.fp_loaded = 1;
 		log_msg("frontpanel: %d button(s), %d subpanel(s)",
 			p.fp.nbuttons, p.fp.nsubpanels);
-		preload_button_icons(&p);
 	}
 
 	/* Build the runtime before touching Wayland: Init can fork helpers
@@ -1343,6 +1668,13 @@ int main(int argc, char **argv)
 			log_msg("applet '%s': init failed", slot->name);
 			return 1;
 		}
+	}
+	if (p.fp_loaded) {
+		/* Buttons start after the embedded applets so they never
+		 * overlap the wl_subsurfaces. */
+		p.button_origin_x = p.napplets > 0 ?
+			p.next_applet_x + 8 : 8;
+		preload_button_icons(&p);
 	}
 
 	p.display = wl_display_connect(NULL);
@@ -1381,6 +1713,14 @@ int main(int argc, char **argv)
 	}
 	if (!p.running) {
 		return 0;
+	}
+
+	if (p.fb_loaded && p.fb_root != NULL) {
+		p.fb_x0 = (p.width - p.fb_root->w) / 2;
+		if (p.fb_x0 < 0) {
+			p.fb_x0 = 0;
+		}
+		place_applets_fb(&p);
 	}
 
 	/* panel background */

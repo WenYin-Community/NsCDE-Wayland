@@ -18,6 +18,7 @@
 #include "config.h"
 
 #include <ctype.h>
+#include <fnmatch.h>
 #include <errno.h>
 #include <strings.h>
 #include <stdio.h>
@@ -350,6 +351,95 @@ static void handle_line(struct compat_config *cfg, char *line,
 	const char *source);
 static int config_pipe_depth;
 
+static void add_panel_line(struct compat_config *cfg, const char *line)
+{
+	if (cfg->npanel_lines >= cfg->cap_panel_lines) {
+		size_t cap = cfg->cap_panel_lines == 0 ? 64 :
+			cfg->cap_panel_lines * 2;
+		char **lines = realloc(cfg->panel_lines,
+			cap * sizeof(char *));
+
+		if (lines == NULL) {
+			return;
+		}
+		cfg->panel_lines = lines;
+		cfg->cap_panel_lines = cap;
+	}
+	cfg->panel_lines[cfg->npanel_lines++] = strdup(line);
+}
+
+static int env_match_term(struct compat_config *cfg, const char *term)
+{
+	char var[256];
+	char pattern[512];
+	const char *value;
+	int negate = 0;
+
+	while (isspace((unsigned char)*term)) {
+		term++;
+	}
+	if (*term == '!') {
+		negate = 1;
+		term++;
+		while (isspace((unsigned char)*term)) {
+			term++;
+		}
+	}
+	if (strncasecmp(term, "EnvMatch", 8) != 0) {
+		return -1;
+	}
+	term += 8;
+	while (isspace((unsigned char)*term)) {
+		term++;
+	}
+	if (sscanf(term, "%255s %511[^\n]", var, pattern) != 2) {
+		return -1;
+	}
+	{
+		size_t plen = strlen(pattern);
+
+		while (plen > 0 && isspace((unsigned char)pattern[plen - 1])) {
+			pattern[--plen] = '\0';
+		}
+		strip_quotes(pattern);
+	}
+	value = getenv(var);
+	if (value == NULL) {
+		value = config_info_get(cfg, var);
+	}
+	if (value == NULL && strncmp(var, "infostore.", 10) == 0) {
+		value = config_info_get(cfg, var + 10);
+	}
+	if (value == NULL) {
+		value = "";
+	}
+	{
+		int matched = fnmatch(pattern, value, 0) == 0;
+
+		return negate ? !matched : matched;
+	}
+}
+
+static int env_matches_cfg(struct compat_config *cfg, const char *cond)
+{
+	char buf[1024];
+	char *save = NULL;
+	char *term;
+	int any = 0;
+
+	snprintf(buf, sizeof(buf), "%s", cond);
+	for (term = strtok_r(buf, ",", &save); term != NULL;
+	    term = strtok_r(NULL, ",", &save)) {
+		int rc = env_match_term(cfg, term);
+
+		any = 1;
+		if (rc != 1) {
+			return 0;
+		}
+	}
+	return any;
+}
+
 static void run_config_pipe_read(struct compat_config *cfg,
 	const char *command)
 {
@@ -362,6 +452,24 @@ static void run_config_pipe_read(struct compat_config *cfg,
 		return;
 	}
 	config_expand(cfg, command, expanded, sizeof(expanded));
+	{
+		char *c = expanded;
+		size_t len;
+
+		while (isspace((unsigned char)*c)) {
+			c++;
+		}
+		len = strlen(c);
+		while (len > 0 && isspace((unsigned char)c[len - 1])) {
+			c[--len] = '\0';
+		}
+		if (len >= 2 && ((c[0] == '"' && c[len - 1] == '"') ||
+		    (c[0] == '\'' && c[len - 1] == '\''))) {
+			c[len - 1] = '\0';
+			c++;
+		}
+		memmove(expanded, c, strlen(c) + 1);
+	}
 	fp = popen(expanded, "r");
 	if (fp == NULL) {
 		return;
@@ -386,6 +494,21 @@ static void handle_line(struct compat_config *cfg, char *line,
 		return;
 	}
 
+	if (strncasecmp(p, "*FrontPanel:", 12) == 0) {
+		char expanded[8192];
+		char line[8192];
+		char *rest = p + 12;
+
+		while (isspace((unsigned char)*rest)) {
+			rest++;
+		}
+		config_expand(cfg, rest, expanded, sizeof(expanded));
+		/* fvwm stores module configs without the ':' delimiter. */
+		snprintf(line, sizeof(line), "*FrontPanel%s", expanded);
+		add_panel_line(cfg, line);
+		return;
+	}
+
 	if (strncasecmp(p, "PipeRead", 8) == 0 &&
 	    isspace((unsigned char)p[8])) {
 		run_config_pipe_read(cfg, trim(p + 8));
@@ -401,28 +524,30 @@ static void handle_line(struct compat_config *cfg, char *line,
 		return;
 	}
 
-	/* Test (EnvMatch VAR VAL) <command> */
+	/* Test (EnvMatch ...) <command>; supports ',' and '!' terms. */
 	if (strncasecmp(p, "Test", 4) == 0 && isspace((unsigned char)p[4])) {
-		char var[128];
-		char expected[128];
-		char cmd[1024];
-		const char *env;
+		char cond[1024];
+		char cmd[8192];
+		char *close;
 
 		p = trim(p + 4);
-		if (sscanf(p, "(EnvMatch %127s %127[^)])", var, expected) != 2) {
+		if (*p != '(') {
 			return;
 		}
-		env = getenv(var);
-		if (env == NULL || strcmp(env, expected) != 0) {
+		close = strchr(p, ')');
+		if (close == NULL) {
 			return;
 		}
-		p = strchr(p, ')');
-		if (p == NULL) {
+		snprintf(cond, sizeof(cond), "%.*s",
+			(int)(close - (p + 1)), p + 1);
+		if (!env_matches_cfg(cfg, cond)) {
 			return;
 		}
-		p = trim(p + 1);
+		p = trim(close + 1);
 		snprintf(cmd, sizeof(cmd), "%s", p);
-		handle_line(cfg, cmd, source);
+		if (cmd[0] != '\0') {
+			handle_line(cfg, cmd, source);
+		}
 		return;
 	}
 
@@ -527,17 +652,88 @@ static void handle_line(struct compat_config *cfg, char *line,
 static int load_file(struct compat_config *cfg, const char *path)
 {
 	FILE *fp;
-	char line[8192];
+	char line[8192] = "";
+	char chunk[8192];
 
 	fp = fopen(path, "r");
 	if (fp == NULL) {
 		return -1;
 	}
-	while (fgets(line, sizeof(line), fp) != NULL) {
+	while (fgets(chunk, sizeof(chunk), fp) != NULL) {
+		size_t len = strlen(chunk);
+
+		while (len > 0 && (chunk[len - 1] == '\n' ||
+		    chunk[len - 1] == '\r')) {
+			chunk[--len] = '\0';
+		}
+		if (len > 0 && chunk[len - 1] == '\\') {
+			chunk[--len] = '\0';
+			if (strlen(line) + len + 1 < sizeof(line)) {
+				strcat(line, chunk);
+			}
+			continue;
+		}
+		if (strlen(line) + len + 1 < sizeof(line)) {
+			strcat(line, chunk);
+		}
+		handle_line(cfg, line, path);
+		line[0] = '\0';
+	}
+	if (line[0] != '\0') {
 		handle_line(cfg, line, path);
 	}
 	fclose(fp);
 	return 0;
+}
+
+static void emulate_fp_config_launchers(struct compat_config *cfg)
+{
+	static const char *left[] = {
+		"", "L1", "L1 L2", "L1 L2 L3", "L1 L2 L3 L4",
+		"L1 L2 L3 L4 L5", "L1 L2 L3 L4 L5 L11",
+		"L1 L2 L3 L4 L5 L11 L12",
+		"L1 L2 L3 L4 L5 L11 L12 L13",
+		"L1 L2 L3 L4 L5 L11 L12 L13 L14",
+		"L1 L2 L3 L4 L5 L11 L12 L13 L14 L15"
+	};
+	static const char *right[] = {
+		"", "R6", "R6 R7", "R6 R7 R8", "R6 R7 R8 R9",
+		"R6 R7 R8 R9 R10", "R6 R7 R8 R9 R10 R16",
+		"R6 R7 R8 R9 R10 R16 R17",
+		"R6 R7 R8 R9 R10 R16 R17 R18",
+		"R6 R7 R8 R9 R10 R16 R17 R18 R19",
+		"R6 R7 R8 R9 R10 R16 R17 R18 R19 R20"
+	};
+	const char *ln = config_info_get(cfg, "FP.LeftLaunchersNum");
+	const char *rn = config_info_get(cfg, "FP.RightLaunchersNum");
+	int l = ln != NULL ? atoi(ln) : 5;
+	int r = rn != NULL ? atoi(rn) : 5;
+	char value[512];
+
+	if (l < 0 || l > 10) {
+		l = 5;
+	}
+	if (r < 0 || r > 10) {
+		r = 5;
+	}
+	snprintf(value, sizeof(value), "%s%s%s", left[l],
+		left[l][0] != '\0' && right[r][0] != '\0' ? " " : "",
+		right[r]);
+	config_info_set(cfg, "FP.Launchers-Enabled", value);
+}
+
+int config_load_extra(struct compat_config *cfg, const char *path)
+{
+	return load_file(cfg, path);
+}
+
+size_t config_panel_lines(const struct compat_config *cfg,
+	const char ***lines)
+{
+	if (lines != NULL) {
+		*lines = (const char **)cfg->panel_lines;
+	}
+	return cfg->npanel_lines;
 }
 
 int config_load(struct compat_config *cfg, const char *vendor_root)
@@ -581,6 +777,9 @@ int config_load(struct compat_config *cfg, const char *vendor_root)
 	/* pages do not exist on Wayland: force 1x1 so WSM renders one row. */
 	config_info_set(cfg, "pagematrixX", "1");
 	config_info_set(cfg, "pagematrixY", "1");
+
+	/* Emulate f_FpConfigLaunchers so FrontPanel's Test lines can match. */
+	emulate_fp_config_launchers(cfg);
 
 	if (cfg->image_path[0] == '\0') {
 		snprintf(cfg->image_path, sizeof(cfg->image_path),

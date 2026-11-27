@@ -36,10 +36,22 @@ struct compat_config {
 	struct compat_colorset colorsets[COMPAT_MAX_COLORSETS];
 	struct compat_info_entry *info;
 	size_t ninfo;
+	/* Collected "*FrontPanel:" lines (FvwmButtons configuration). */
+	char **panel_lines;
+	size_t npanel_lines;
+	size_t cap_panel_lines;
 };
 
 /* Load configuration from <vendor_root>/nscde/data. Returns 0 on success. */
 int config_load(struct compat_config *cfg, const char *vendor_root);
+
+/* Load an extra fvwm configuration file (Test/PipeRead/InfoStoreAdd are
+ * executed); used to expand FrontPanel.fvwm3.fvwmconf. */
+int config_load_extra(struct compat_config *cfg, const char *path);
+
+/* Collected "*FrontPanel:" lines after loading (caller must not free). */
+size_t config_panel_lines(const struct compat_config *cfg,
+	const char ***lines);
 
 /* InfoStore lookup; returns NULL when missing. */
 const char *config_info_get(const struct compat_config *cfg, const char *key);

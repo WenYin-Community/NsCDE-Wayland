@@ -906,3 +906,8 @@ labwc 源码并做 Phase 0 复测，**根因已定位：旧 `rc.xml.in` 把 `<de
   条目图标与命令执行、SNI 托盘、applet 嵌入与点击）、nscde-wallpaper
   每桌面壁纸、会话集成（autostart/install/verify）；
 - 发布：推送至 `origin/master`（WenYin-Community/NsCDE-Wayland）。
+- ✅ **P6-1/P6-2（2026-11-27）**：**直接移植原项目 FvwmButtons 面板**（不再自写布局）。FrontPanel 在原项目是 **FvwmButtons 模块**而非 FvwmScript，因此：
+  **(1) 布局引擎移植**：vendor 上游 `modules/FvwmButtons`（parse/button/misc 等 9 千行原样），以 30 余个平台 shim（`XParseGeometry` 真实几何语义、`GetConfigLine` 从 compatd 收集行供给、Colorset/Picture/FScreen/Module/fvwm_debug 等）+ 原样复制的 `SetButtonSize` 在无 X 窗口下运行；**未重写布局算法**。
+  **(2) 配置执行链**：compatd config 引擎补齐续行合并、`Test (EnvMatch …, !EnvMatch …)` 多条件/取反/通配、`*FrontPanel` 行收集与变量展开、`f_FpConfigLaunchers` 等价（FP.Launchers-Enabled）、PipeRead 单/双引号剥离——原 561 行 `FrontPanel.fvwm3.fvwmconf` 被真实执行（Test/PipeRead/InfoStore）。
+  **(3) 渲染接入**：新增 `fb_node` 树 API；paneld `--fvwmconf` 用移植引擎输出的几何渲染：**root 1015×79 居中**、左菜单/手柄 21px、左 5 launcher（63px）、WSM 区 343px、右 5 launcher、右手柄；applet 按原槽位嵌入（MonthDay→Btn2、CheckMail→Btn5、pclock→Btn1、WSM→FpWSM、FpLite→FpLite）；点击 BtnN 打开子面板、Fp* 执行 actions 命令。
+  **验证**：`fb-layout-probe` 输出与原项目一致（1015×79、容器/按钮几何）；`p6-1-fvwmbuttons.sh` 断言内容区居中（outside-face=0）、按钮图标像素；截图确认面板结构（菜单/手柄 + 左右 launcher + WSM 区）；`make test-compat` **33 个验收脚本全绿**。残余：FpWSM 内的 WSM applet 需显式 `--applet WSM`（带 desk 参数），菜单弹出/Panel 动作尚未接入。

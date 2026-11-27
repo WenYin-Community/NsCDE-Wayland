@@ -17,5 +17,8 @@ executable('nscde-paneld',
     dependency('gio-2.0'),
     compat_parser_dep,
     fvwmscript_core_dep,
+    fb_dep,
+    compat_proto_dep,
   ],
+  link_with : [compatd_config_lib],
   install : false)

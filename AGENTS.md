@@ -33,6 +33,10 @@
   （每秒，fvwm3 语义）、LaunchScript/SendToScript/ReceivFromScript
   脚本间 IPC（经 compatd 路由）、gettext catalog（UseGettext）与
   PopupMenu xdg_popup 交互；
+- `compat/fvwmbuttons/`：**直接移植的 fvwm3 FvwmButtons 布局引擎**（vendor
+  上游 parse/button/misc + 30 余平台 shim + 原样 SetButtonSize），
+  `fb-layout-probe` 与 `fb_layout_build()` 树 API；paneld `--fvwmconf`
+  用其几何渲染原项目 1015×79 面板（不再自写布局）；
 - `compat/panel/`：`nscde-paneld`，FrontPanel 宿主——wlr-layer-shell
   底板（79px exclusive zone）+ 同客户端 `wl_subsurface` 嵌入；链接共享
   运行时，可加载多个真实 applet（MonthDayApplet/FpLite/WSM 已验证），
@@ -62,7 +66,8 @@
 - `compat/`：兼容层（C，meson）。`compat/build/` 为构建产物（忽略）。
 - `compat/panel/`：`nscde-paneld` 源与演示 applet（`applet-demo.script`）、
   layer-shell 协议 XML。
-- `compat/vendor/fvwm3/`：FvwmScript 源码 + 协议库子集（UPSTREAM.md）。
+- `compat/vendor/fvwm3/`：FvwmScript 源码 + FvwmButtons 上游源码 + 协议库
+  子集（UPSTREAM.md）。
 - `vendor/nscde/`：NsCDE 数据/工具全量（UPSTREAM.md）：
   `lib/scripts/`（39 脚本）、`nscde_tools/`、`data/{fvwm,defaults,palettes,
   icons,backdrops,fontsets}/`、`po/`。
@@ -77,7 +82,7 @@
 ```sh
 make                                      # 模板替换 → build/
 make compat                               # 兼容层：meson + ninja
-make test-compat                          # 全量验收（32 个验收脚本，headless labwc）
+make test-compat                          # 全量验收（33 个验收脚本，headless labwc）
 make install DESTDIR=/tmp/nscde-stage     # 分阶段安装（含 compat 二进制 + vendor/nscde）
 ```
 

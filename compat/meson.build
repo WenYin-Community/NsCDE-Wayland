@@ -37,6 +37,9 @@ subdir('tools')
 # The FvwmScript-compatible Wayland frontend and its shared runtime.
 subdir('libfvwmscript')
 
+# Vendored FvwmButtons layout engine (Phase 6: original panel).
+subdir('fvwmbuttons')
+
 # FrontPanel host (Phase 3, C1 in-process applet embedding).
 subdir('panel')
 
