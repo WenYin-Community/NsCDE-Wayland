@@ -133,3 +133,4 @@ test-compat: compat
 	compat/test/p4-5-wallpaper.sh
 	compat/test/p5-1-commands.sh
 	compat/test/p5-2-session.sh
+	compat/test/scripts-interact.sh

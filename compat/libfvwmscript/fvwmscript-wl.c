@@ -5462,6 +5462,24 @@ int fvwm_module_main(int argc, char **argv)
 							s.autowidget_id);
 					}
 					if (w == NULL) {
+						int wi;
+
+						/* Interaction tests click the
+						 * first widget with an event
+						 * case; fall back to the
+						 * first widget. */
+						for (wi = 0;
+						    wi < s.script.nwidgets;
+						    wi++) {
+							if (s.script.widgets[wi]
+							    .ncases > 0) {
+								w = &s.script
+									.widgets[wi];
+								break;
+							}
+						}
+					}
+					if (w == NULL) {
 						w = &s.script.widgets[0];
 					}
 					log_msg("autotrigger: click widget %d",

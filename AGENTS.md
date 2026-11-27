@@ -46,7 +46,10 @@
 - `compat/tools/sniitem.c`：最小 StatusNotifierItem（托盘验收用）；
 - `compat/tools/wallpaper.c`：每桌面壁纸客户端（layer-shell 背景 +
   ext-workspace 切换，`--map N:PATH`/`--dir`）；
-- `compat/test/phase0.sh`：headless labwc 端到端验收。
+- `compat/test/phase0.sh`：headless labwc 端到端验收；
+  `compat/test/scripts-smoke.sh` 启动冒烟、
+  `compat/test/scripts-interact.sh` 39 脚本交互矩阵（自动点击首个带
+  case 控件并断言 dispatch；当前 39/39 启动、31 派发、0 失败）。
 
 参考源码树：`/home/zemi/MyWork/fvwm3`（模块协议）、`/home/zemi/MyWork/labwc`
 （能力边界）、`/home/zemi/MyDev/NsCDE`（脚本与数据）。
@@ -71,7 +74,7 @@
 ```sh
 make                                      # 模板替换 → build/
 make compat                               # 兼容层：meson + ninja
-make test-compat                          # 全量验收（32 项，headless labwc）
+make test-compat                          # 全量验收（33 项，headless labwc）
 make install DESTDIR=/tmp/nscde-stage     # 分阶段安装（含 compat 二进制 + vendor/nscde）
 ```
 

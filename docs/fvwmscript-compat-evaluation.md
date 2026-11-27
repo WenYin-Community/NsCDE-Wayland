@@ -851,3 +851,17 @@ labwc 源码并做 Phase 0 复测，**根因已定位：旧 `rc.xml.in` 把 `<de
   `make install DESTDIR=stage` 后二进制与 vendor 树存在；stage 上运行
   nscde-verify 关键项全部 OK（可选依赖缺失导致 rc=1，符合预期）。
   `make test-compat` 扩至 **32 项全绿**。
+- ✅ **P5-3（2026-11-27）**：**39 脚本交互级回归（最终验收）**。
+  `fvwmscript-wl` 的自动触发在未指定控件时改为**选择第一个带事件 case
+  的控件**（原为 `widgets[0]`）；新增
+  `compat/test/scripts-interact.sh`：单一 headless labwc 会话、沙箱
+  HOME，每脚本 `AUTOCLICK=500 / AUTOEXIT=900`，按真实调用传参
+  （WSM 系列 `4 2 2`、FpIconMgr/SubpanelMgr `1`、
+  SubpanelSettings `NsCDE-Subpanel1`），统计优先识别 Init 中
+  `Quit: exiting script`。实测：
+  **`interact: total=39 window=36 quit_in_init=3 dispatched=31
+  failed=0`**——31 个脚本在窗口 ready 后成功派发控件信号；3 个在 Init
+  干净退出（BeepMgr/PowerSaveMgr 依赖 `xset`，WaitNotice 依赖运行环境，
+  均为脚本对 X11 环境依赖的真实行为）；其余 5 个脚本（WSM-2/4/6/8 等）
+  无 SingleClic 事件控件，仅启动验证。作为最终门禁加入
+  `make test-compat`，**33 项全绿**。
