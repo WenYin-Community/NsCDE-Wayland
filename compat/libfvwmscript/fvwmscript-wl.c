@@ -5456,6 +5456,7 @@ int fvwm_module_main(int argc, char **argv)
 					dispatch_key(&s, sym);
 				} else if (s.script.nwidgets > 0) {
 					struct widget *w = NULL;
+					int forced_signal = -1;
 
 					if (s.autowidget_id >= 0) {
 						w = widget_by_id(&s,
@@ -5482,11 +5483,35 @@ int fvwm_module_main(int argc, char **argv)
 					if (w == NULL) {
 						w = &s.script.widgets[0];
 					}
-					log_msg("autotrigger: click widget %d",
-						w->id);
+					if (s.autowidget_id < 0 &&
+					    w->ncases > 0) {
+						int ci;
+						int has_single = 0;
+
+						for (ci = 0; ci < w->ncases;
+						    ci++) {
+							if (w->cases[ci]
+							    .signal == -1) {
+								has_single = 1;
+							}
+						}
+						if (!has_single) {
+							forced_signal =
+								w->cases[0]
+								.signal;
+						}
+					}
+					log_msg("autotrigger: click widget %d "
+						"(signal %d)", w->id,
+						forced_signal);
 					s.script.pressed_widget = w->id;
 					commit_frame(&s);
-					handle_widget_click(&s, w);
+					if (forced_signal != -1) {
+						dispatch_signal(&s, w,
+							forced_signal);
+					} else {
+						handle_widget_click(&s, w);
+					}
 				}
 				s.autotrigger_ms = -1;
 			} else if (remaining < timeout) {

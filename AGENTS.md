@@ -49,7 +49,8 @@
 - `compat/test/phase0.sh`：headless labwc 端到端验收；
   `compat/test/scripts-smoke.sh` 启动冒烟、
   `compat/test/scripts-interact.sh` 39 脚本交互矩阵（自动点击首个带
-  case 控件并断言 dispatch；当前 39/39 启动、31 派发、0 失败）。
+  case 控件/派发首个 case signal 并断言 dispatch；当前 39/39 启动、
+  39 派发、0 失败）。
 
 参考源码树：`/home/zemi/MyWork/fvwm3`（模块协议）、`/home/zemi/MyWork/labwc`
 （能力边界）、`/home/zemi/MyDev/NsCDE`（脚本与数据）。

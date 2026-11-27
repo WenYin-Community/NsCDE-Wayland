@@ -53,9 +53,18 @@ Image.new('RGB', (1280, 720), (200, 30, 30)).save(d + '/red.png')
 Image.new('RGB', (1280, 720), (30, 30, 200)).save(d + '/blue.png')
 PY
 
+# Use a private config dir with an empty autostart: the session autostart
+# launches swaybg, which races the background layer under test.
+mkdir -p "$RUNTIME/labwc"
+cp "$LABWC_CONF/rc.xml" "$LABWC_CONF/menu.xml" \
+	"$LABWC_CONF/environment" "$RUNTIME/labwc/"
+printf '#!/bin/sh\n# no autostart for the wallpaper test\n' \
+	>"$RUNTIME/labwc/autostart"
+chmod 755 "$RUNTIME/labwc/autostart"
+
 XDG_RUNTIME_DIR="$RUNTIME" WAYLAND_DISPLAY= \
 WLR_BACKENDS=headless WLR_LIBINPUT_NO_DEVICES=1 \
-labwc -C "$LABWC_CONF" >"$RUNTIME/labwc.log" 2>&1 &
+labwc -C "$RUNTIME/labwc" >"$RUNTIME/labwc.log" 2>&1 &
 LABWC_PID=$!
 
 i=0

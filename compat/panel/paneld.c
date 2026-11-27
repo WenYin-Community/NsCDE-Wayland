@@ -139,6 +139,7 @@ struct panel {
 		int entry;
 	} sub_rects[FP_MAX_ENTRIES];
 	int nsub_rects;
+	cairo_surface_t *sub_icons[FP_MAX_ENTRIES];
 
 	/* StatusNotifierItem tray */
 	struct sni_host *sni;
@@ -259,7 +260,8 @@ static void load_theme(struct panel *p, const char *vendor)
 
 	p->default_colorset = 22;
 	snprintf(p->image_path, sizeof(p->image_path),
-		"%s/nscde/data/icons", vendor);
+		"%s/nscde/data/icons:/usr/local/share/icons:/usr/share/icons",
+		vendor);
 	snprintf(path, sizeof(path), "%s/nscde/data/fvwm/Colorset.fvwmconf",
 		vendor);
 	fp = fopen(path, "r");
@@ -437,6 +439,39 @@ static cairo_surface_t *pixbuf_to_surface(GdkPixbuf *pb, int size)
 	return surface;
 }
 
+static int resolve_icon_path(struct panel *p, const char *icon, char *out,
+	size_t outsz)
+{
+	const char *pth = p->image_path;
+
+	if (icon == NULL || *icon == '\0') {
+		return -1;
+	}
+	if (icon[0] == '/') {
+		snprintf(out, outsz, "%s", icon);
+		return access(out, R_OK) == 0 ? 0 : -1;
+	}
+	while (pth != NULL && *pth != '\0') {
+		const char *end = strchr(pth, ':');
+		size_t len = end != NULL ? (size_t)(end - pth) : strlen(pth);
+		char candidate[4096];
+
+		if (len > 0 && len + strlen(icon) + 2 < sizeof(candidate)) {
+			snprintf(candidate, sizeof(candidate), "%.*s/%s",
+				(int)len, pth, icon);
+			if (access(candidate, R_OK) == 0) {
+				snprintf(out, outsz, "%s", candidate);
+				return 0;
+			}
+		}
+		if (end == NULL) {
+			break;
+		}
+		pth = end + 1;
+	}
+	return -1;
+}
+
 static void preload_button_icons(struct panel *p)
 {
 	int i;
@@ -453,7 +488,10 @@ static void preload_button_icons(struct panel *p)
 		    strcmp(b->icon, "__SPECIAL8__") == 0) {
 			continue;
 		}
-		snprintf(path, sizeof(path), "%s/%s", p->image_path, b->icon);
+		if (resolve_icon_path(p, b->icon, path, sizeof(path)) != 0) {
+			log_msg("frontpanel: icon missing %s", b->icon);
+			continue;
+		}
 		pb = gdk_pixbuf_new_from_file(path, NULL);
 		if (pb == NULL) {
 			log_msg("frontpanel: icon missing %s", path);
@@ -676,6 +714,16 @@ static void close_subpanel(struct panel *p)
 		munmap(p->sub_pixels, p->sub_size);
 		p->sub_pixels = NULL;
 	}
+	{
+		int i;
+
+		for (i = 0; i < FP_MAX_ENTRIES; i++) {
+			if (p->sub_icons[i] != NULL) {
+				cairo_surface_destroy(p->sub_icons[i]);
+				p->sub_icons[i] = NULL;
+			}
+		}
+	}
 	p->sub_open = 0;
 	p->sub_panel = NULL;
 	p->nsub_rects = 0;
@@ -718,7 +766,12 @@ static void render_subpanel(struct panel *p)
 			0x88 / 255.0);
 		cairo_rectangle(cr, 4, y + SUB_ROW - 1, p->sub_w - 8, 1);
 		cairo_fill(cr);
-		panel_text(cr, 10, y, p->sub_w - 20, SUB_ROW, e->title,
+		if (p->sub_icons[i] != NULL) {
+			cairo_set_source_surface(cr, p->sub_icons[i], 8,
+				y + (SUB_ROW - 18) / 2);
+			cairo_paint(cr);
+		}
+		panel_text(cr, 32, y, p->sub_w - 40, SUB_ROW, e->title,
 			0x000000, 9.0);
 		p->sub_rects[p->nsub_rects].x = 0;
 		p->sub_rects[p->nsub_rects].y = y;
@@ -783,6 +836,31 @@ static void open_subpanel(struct panel *p, int index)
 		log_msg("frontpanel: cannot allocate subpanel buffer");
 		close_subpanel(p);
 		return;
+	}
+	{
+		int ei;
+
+		for (ei = 0; ei < sp->nentries &&
+		    ei < FP_MAX_ENTRIES; ei++) {
+			const struct fp_entry *entry = &sp->entries[ei];
+			GdkPixbuf *pb;
+			char path[4096];
+
+			if (entry->icon[0] == '\0' ||
+			    strcmp(entry->icon, "__ICON8__") == 0) {
+				continue;
+			}
+			if (resolve_icon_path(p, entry->icon, path,
+			    sizeof(path)) != 0) {
+				continue;
+			}
+			pb = gdk_pixbuf_new_from_file(path, NULL);
+			if (pb == NULL) {
+				continue;
+			}
+			p->sub_icons[ei] = pixbuf_to_surface(pb, 18);
+			g_object_unref(pb);
+		}
 	}
 	render_subpanel(p);
 	wl_surface_attach(p->sub_surface, p->sub_buffer, 0, 0);

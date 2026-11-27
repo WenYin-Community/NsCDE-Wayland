@@ -782,8 +782,11 @@ labwc 源码并做 Phase 0 复测，**根因已定位：旧 `rc.xml.in` 把 `<de
   `compat/test/p4-2-frontpanel.sh`：真实文件 **24 按钮/20 子面板/19
   图标**，自动点击 Btn9 打开 S9（12 条目）；截图按钮彩色像素 15421、
   子面板深色文本 992；临时 actions 的条目 `touch marker` 执行成功。
-  `make test-compat` 扩至 **27 项全绿**。残余（文档 FP-8/FP-11）：
-  FvwmButtons 容器几何与条目图标未做。
+  **FP-11 已补**：子面板 ENTRY 图标按 ImagePath 多路径（vendor
+  `NsCDE/` + `/usr/share/icons` 等）加载 18×18 渲染，临时子面板
+  截图非背景像素 10080。`make test-compat` 扩至 **27 项全绿**。
+  残余（文档 FP-8）：FvwmButtons 容器几何采用固定等距按钮条（设计
+  决策，见差距分析）。
 - ✅ **P4-3（2026-11-26）**：**foreign-toplevel 事件桥**。新增
   `compat/compatd/toplevel.c`（`toplevel_bridge_*`）：绑定
   `zwlr_foreign_toplevel_manager_v1`，跟踪每个 handle 的 title/app_id/
@@ -853,15 +856,15 @@ labwc 源码并做 Phase 0 复测，**根因已定位：旧 `rc.xml.in` 把 `<de
   `make test-compat` 扩至 **32 项全绿**。
 - ✅ **P5-3（2026-11-27）**：**39 脚本交互级回归（最终验收）**。
   `fvwmscript-wl` 的自动触发在未指定控件时改为**选择第一个带事件 case
-  的控件**（原为 `widgets[0]`）；新增
-  `compat/test/scripts-interact.sh`：单一 headless labwc 会话、沙箱
-  HOME，每脚本 `AUTOCLICK=500 / AUTOEXIT=900`，按真实调用传参
-  （WSM 系列 `4 2 2`、FpIconMgr/SubpanelMgr `1`、
-  SubpanelSettings `NsCDE-Subpanel1`），统计优先识别 Init 中
-  `Quit: exiting script`。实测：
-  **`interact: total=39 window=36 quit_in_init=3 dispatched=31
-  failed=0`**——31 个脚本在窗口 ready 后成功派发控件信号；3 个在 Init
-  干净退出（BeepMgr/PowerSaveMgr 依赖 `xset`，WaitNotice 依赖运行环境，
-  均为脚本对 X11 环境依赖的真实行为）；其余 5 个脚本（WSM-2/4/6/8 等）
-  无 SingleClic 事件控件，仅启动验证。作为最终门禁加入
-  `make test-compat`，**33 项全绿**。
+  的控件**（原为 `widgets[0]`）；若该控件没有 SingleClic case，则直接
+  派发其**第一个 case 的 signal**（覆盖 WSM-2/4/6/8 等只有 `1:`/`2:`
+  的脚本）。新增 `compat/test/scripts-interact.sh`：单一 headless labwc
+  会话、沙箱 HOME，每脚本 `AUTOCLICK=500 / AUTOEXIT=900`，按真实调用
+  传参（WSM 系列 `4 2 2`、FpIconMgr/SubpanelMgr `1`、
+  SubpanelSettings `NsCDE-Subpanel1`、WaitNotice `A B C 5000`），沙箱
+  PATH 提供最小 `xset -q` 替身（bell/Pointer/Standby 行，供
+  BeepMgr/PointerMgr/PowerSaveMgr 的 X11 环境探测通过）；统计按
+  「window ready + dispatch」优先。实测：
+  **`interact: total=39 window=39 quit_in_init=0 dispatched=39
+  failed=0`**——39 个脚本全部完成握手、窗口 ready 并成功派发交互信号。
+  作为最终门禁加入 `make test-compat`，**33 项全绿**。

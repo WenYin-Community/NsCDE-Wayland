@@ -128,7 +128,7 @@ cat >"$RUNTIME/subs.actions" <<EOF
 S1,NAME,Exec Test
 S1,WIDTH,180
 S1,ENABLED,1
-S1,ENTRY,Run Marker,,NsCDE/Noicon.l.xpm,touch $MARKER
+S1,ENTRY,Run Marker,,NsCDE/Fphome.l.pm,touch $MARKER
 EOF
 XDG_RUNTIME_DIR="$RUNTIME" WAYLAND_DISPLAY=wayland-0 \
 NSCDE_PANEL_AUTOEXIT_MS=2000 NSCDE_PANEL_AUTOCLICK_MS=600 \
@@ -137,14 +137,41 @@ NSCDE_PANEL_AUTOCLICK_BTN=1 NSCDE_PANEL_AUTOCLICK_ENTRY=0 \
 	--frontpanel "$RUNTIME/front.actions" \
 	--subpanels "$RUNTIME/subs.actions" >"$RUNTIME/exec.log" 2>&1 &
 PANELD_PID=$!
+sleep 1.2
+XDG_RUNTIME_DIR="$RUNTIME" WAYLAND_DISPLAY=wayland-0 \
+	timeout 3 grim -o HEADLESS-1 "$RUNTIME/exec.png" 2>/dev/null
+SHOT_RC=$?
 wait "$PANELD_PID"
 PANELD_RC=$?
 PANELD_PID=
+[ "$SHOT_RC" = "0" ] || fail "grim subpanel screenshot failed"
 [ "$PANELD_RC" = "0" ] || fail "paneld (exec) exited rc=$PANELD_RC"
 grep -q "frontpanel: exec: touch $MARKER" "$RUNTIME/exec.log" ||
 	fail "entry command was not executed"
 [ -f "$MARKER" ] || fail "entry command marker missing"
 sed 's/^/  /' "$RUNTIME/exec.log" |
 	grep -E 'frontpanel: (1 button|subpanel S1|entry|exec)'
+
+python3 - "$RUNTIME/exec.png" <<'PY2' || fail "subpanel entry icon missing"
+import sys
+from PIL import Image
+
+img = Image.open(sys.argv[1]).convert('RGB')
+pixels = img.load()
+w, h = img.size
+top = h - 79
+# Subpanel S1 sits above Btn1: x=8, height 56 (1 entry).
+nonbg = 0
+for y in range(max(0, top - 56), top):
+    for x in range(8, min(188, w)):
+        r, g, b = pixels[x, y]
+        if (r, g, b) not in ((153, 153, 153), (210, 210, 211),
+                             (79, 79, 80)):
+            nonbg += 1
+if nonbg < 100:
+    print('subpanel pixels missing (%d)' % nonbg, file=sys.stderr)
+    sys.exit(1)
+print('  subpanel-nonbg=%d' % nonbg)
+PY2
 
 echo "RESULT: p4-2 acceptance passed (FrontPanel actions + 20 subpanels + exec)"

@@ -26,8 +26,24 @@ VERBOSE=${1:-}
 [ -d "$LABWC_CONF" ] || { echo "FAIL: labwc config missing" >&2; exit 1; }
 
 rm -rf "$RUNTIME"
-mkdir -p "$RUNTIME" "$HOME_SANDBOX/.NsCDE"
+mkdir -p "$RUNTIME" "$HOME_SANDBOX/.NsCDE" "$HOME_SANDBOX/bin"
 chmod 700 "$RUNTIME" "$HOME_SANDBOX"
+
+# Minimal xset stand-in: BeepMgr looks for a "bell" row, PowerSaveMgr for
+# "Standby:" (the real X11 session has xset; headless has neither X nor
+# DPMS). Both scripts then continue into their normal window loop.
+cat >"$HOME_SANDBOX/bin/xset" <<'XSET'
+#!/bin/sh
+cat <<'OUT'
+bell 50 400 100
+Pointer Control:
+  acceleration:  2/1    threshold:  4
+Standby: 600 Suspend: 600 Off: 600
+DPMS is Enabled
+Monitor is On
+OUT
+XSET
+chmod 755 "$HOME_SANDBOX/bin/xset"
 
 XDG_RUNTIME_DIR="$RUNTIME" WAYLAND_DISPLAY= \
 WLR_BACKENDS=headless WLR_LIBINPUT_NO_DEVICES=1 \
@@ -60,6 +76,7 @@ args_for() {
 	WSM|WSM-2|WSM-4|WSM-6|WSM-8) echo "4 2 2" ;;
 	FpIconMgr|SubpanelMgr) echo "1" ;;
 	SubpanelSettings) echo "NsCDE-Subpanel1" ;;
+	WaitNotice) echo "A B C 5000" ;;
 	*) echo "" ;;
 	esac
 }
@@ -72,7 +89,7 @@ for f in "$SCRIPTS"/*; do
 
 	if [ -n "$script_args" ]; then
 		HOME="$HOME_SANDBOX" XDG_RUNTIME_DIR="$RUNTIME" \
-		WAYLAND_DISPLAY=wayland-0 \
+		PATH="$HOME_SANDBOX/bin:$PATH" WAYLAND_DISPLAY=wayland-0 \
 		NSCDE_POC_AUTOCLICK=500 NSCDE_POC_AUTOEXIT_MS=900 \
 		timeout 6 "$BUILD/compatd/compatd" \
 			--vendor "$ROOT/vendor" \
@@ -80,7 +97,7 @@ for f in "$SCRIPTS"/*; do
 			--script "$f" --args "$script_args" >"$log" 2>&1
 	else
 		HOME="$HOME_SANDBOX" XDG_RUNTIME_DIR="$RUNTIME" \
-		WAYLAND_DISPLAY=wayland-0 \
+		PATH="$HOME_SANDBOX/bin:$PATH" WAYLAND_DISPLAY=wayland-0 \
 		NSCDE_POC_AUTOCLICK=500 NSCDE_POC_AUTOEXIT_MS=900 \
 		timeout 6 "$BUILD/compatd/compatd" \
 			--vendor "$ROOT/vendor" \
@@ -89,21 +106,21 @@ for f in "$SCRIPTS"/*; do
 	fi
 	rc=$?
 
-	if grep -q 'Quit: exiting script' "$log"; then
+	if grep -q 'window ready' "$log" &&
+	    grep -q 'dispatch widget ' "$log"; then
+		window=$((window + 1))
+		dispatched=$((dispatched + 1))
+		[ "$VERBOSE" = "--verbose" ] &&
+			echo "OK    $name (window + dispatch)"
+	elif grep -q 'Quit: exiting script' "$log"; then
 		quit=$((quit + 1))
 		[ "$VERBOSE" = "--verbose" ] &&
-			echo "OK    $name (quit in init)"
+			echo "OK    $name (quit during init)"
 	elif grep -q 'window ready' "$log"; then
 		window=$((window + 1))
-		if grep -q 'dispatch widget ' "$log"; then
-			dispatched=$((dispatched + 1))
-			[ "$VERBOSE" = "--verbose" ] &&
-				echo "OK    $name (window + dispatch)"
-		else
-			nodispatch_names="$nodispatch_names $name"
-			[ "$VERBOSE" = "--verbose" ] &&
-				echo "OK    $name (window, no case widget)"
-		fi
+		nodispatch_names="$nodispatch_names $name"
+		[ "$VERBOSE" = "--verbose" ] &&
+			echo "OK    $name (window, no case widget)"
 	else
 		failed=$((failed + 1))
 		failed_names="$failed_names $name"
